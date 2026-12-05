@@ -353,16 +353,17 @@ void main() {
       expect(cm.needsCompact(msgs), isTrue);
     });
 
-    test('compact 保留最近消息', () {
+    test('compact 用户消息优先保留 + 摘要在最前', () {
       final cm = ContextManager(keepRecentMessages: 2);
       final msgs = [
         for (var i = 0; i < 5; i++)
           ChatMessage(role: ChatRole.user, content: '消息$i'),
       ];
       final out = cm.applyCompact(msgs, '摘要内容');
-      expect(out.length, 3); // 1 条摘要 + 最近 2 条
+      // 用户消息一字不动全部保留,摘要在最前。
       expect(out.first.content, contains('摘要内容'));
       expect(out.last.content, '消息4');
+      expect(out.where((m) => m.role == ChatRole.user).length, 5);
     });
   });
 

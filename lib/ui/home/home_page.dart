@@ -9,6 +9,7 @@ import 'package:gpt_markdown/gpt_markdown.dart';
 import '../../agent/context.dart';
 import '../../agent/workspace.dart';
 import '../../agent/permissions.dart';
+import '../../agent/tools/tool.dart' show TodoItem;
 import '../../design/tokens.dart';
 import '../../llm/protocol.dart';
 import '../../features/chat/chat_controller.dart';
@@ -111,6 +112,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                           error: chat.error,
                           scrollController: _scrollController,
                           canModify: chat.status == ChatStatus.idle,
+                          todoRefresh: ref.watch(todoRefreshProvider),
                           onDeleteAt: (index) => ref
                               .read(chatControllerProvider.notifier)
                               .deleteMessageAt(index),
@@ -486,6 +488,106 @@ class _EmptyGreeting extends StatelessWidget {
   }
 }
 
+/// 任务清单卡(对话区顶部可折叠显示)。
+class _TodoCard extends StatefulWidget {
+  const _TodoCard({required this.todos, required this.p});
+  final List<TodoItem> todos;
+  final OxyPalette p;
+
+  @override
+  State<_TodoCard> createState() => _TodoCardState();
+}
+
+class _TodoCardState extends State<_TodoCard> {
+  bool _expanded = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.p;
+    final todos = widget.todos;
+    final done = todos.where((t) => t.status == 'completed').length;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: p.surface1,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.checklist, size: 16, color: p.brand),
+                  const SizedBox(width: 8),
+                  Text('任务清单 $done/${todos.length}',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: p.textPrimary)),
+                  const Spacer(),
+                  Icon(
+                      _expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 16,
+                      color: p.textTertiary),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded) ...[
+            LinearProgressIndicator(
+              value: todos.isEmpty ? 0 : done / todos.length,
+              color: p.brand,
+              backgroundColor: p.surface2,
+              minHeight: 3,
+            ),
+            const SizedBox(height: 4),
+            for (final t in todos)
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      t.status == 'completed'
+                          ? Icons.check_box
+                          : (t.status == 'in_progress'
+                              ? Icons.indeterminate_check_box
+                              : Icons.check_box_outline_blank),
+                      size: 15,
+                      color: t.status == 'completed' ? p.success : p.brand,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        t.subject,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: t.status == 'completed'
+                              ? p.textTertiary
+                              : p.textSecondary,
+                          decoration: t.status == 'completed'
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 6),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// 消息列表。
 class _MessageList extends StatelessWidget {
   const _MessageList({
@@ -499,6 +601,7 @@ class _MessageList extends StatelessWidget {
     required this.onRecall,
     required this.onRetry,
     required this.canModify,
+    required this.todoRefresh,
   });
 
   final List<ChatMessage> messages;
@@ -511,6 +614,7 @@ class _MessageList extends StatelessWidget {
   final VoidCallback onRecall;
   final VoidCallback onRetry;
   final bool canModify;
+  final int todoRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -523,10 +627,26 @@ class _MessageList extends StatelessWidget {
     return ListView.builder(
       controller: scrollController,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      itemCount: messages.length + totalExtra,
+      itemCount: messages.length + totalExtra + 1,
       itemBuilder: (context, i) {
-        if (i >= messages.length) {
-          final j = i - messages.length;
+        // 顶部:任务清单卡(有任务时显示,可折叠)。
+        if (i == 0) {
+          return Consumer(builder: (context, ref, _) {
+            final refresh = ref.watch(todoRefreshProvider);
+            return FutureBuilder<List<TodoItem>>(
+              key: ValueKey('todo-$refresh'),
+              future: ref.read(chatControllerProvider.notifier).loadTodos(),
+              builder: (context, snap) {
+                final todos = snap.data ?? const <TodoItem>[];
+                if (todos.isEmpty) return const SizedBox.shrink();
+                return _TodoCard(todos: todos, p: p);
+              },
+            );
+          });
+        }
+        final idx = i - 1;
+        if (idx >= messages.length) {
+          final j = idx - messages.length;
           if (j < liveTools.length) {
             final live = liveTools[j];
             return _ToolRunRow(
@@ -590,7 +710,7 @@ class _MessageList extends StatelessWidget {
             ),
           );
         }
-        final m = messages[i];
+        final m = messages[idx];
         if (m.role == ChatRole.system) {
           // 过程块分隔:每轮思考+工具调用后重新起一块。
           return Padding(
@@ -613,7 +733,7 @@ class _MessageList extends StatelessWidget {
         if (m.role == ChatRole.user) {
           return GestureDetector(
             onLongPress: () =>
-                _showMessageActions(context, i, m, isUser: true),
+                _showMessageActions(context, idx, m, isUser: true),
             child: _UserBubble(text: m.content, p: p),
           );
         }
@@ -622,7 +742,7 @@ class _MessageList extends StatelessWidget {
         }
         return GestureDetector(
           onLongPress: () =>
-              _showMessageActions(context, i, m, isUser: false),
+              _showMessageActions(context, idx, m, isUser: false),
           child: _AssistantMessage(message: m, p: p),
         );
       },
@@ -1128,6 +1248,33 @@ class _ComposerState extends ConsumerState<_Composer> {
               ],
             ),
             const SizedBox(height: 6),
+          ],
+          // 断网重连提示。
+          if (chat.reconnecting > 0) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: OxyColors.warning.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: OxyColors.warning),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '网络中断,正在自动重连(${chat.reconnecting}/3)…',
+                    style:
+                        TextStyle(fontSize: 11, color: OxyColors.warning),
+                  ),
+                ],
+              ),
+            ),
           ],
           // 排队提示。
           if (chat.queuedCount > 0) ...[

@@ -92,6 +92,30 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
           ),
           const SizedBox(height: 16),
 
+          if (st.activeMirror.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(Icons.route, size: 14, color: p.textTertiary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '当前线路:${st.activeMirror}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10, color: p.textTertiary),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (st.retryCount > 0) ...[
+            const SizedBox(height: 6),
+            Text('自动换线重试:${st.retryCount}/2',
+                style: TextStyle(fontSize: 11, color: OxyColors.warning)),
+          ],
+          const SizedBox(height: 16),
+
           // 状态 / 操作区。
           if (st.phase == UpdatePhase.idle ||
               st.phase == UpdatePhase.upToDate ||

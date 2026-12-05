@@ -12,6 +12,7 @@
 /// ```
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -22,6 +23,30 @@ import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// 更新线路:同一资源的多个镜像,下载前并发探测选最快可达者。
+class UpdateMirrors {
+  const UpdateMirrors._();
+
+  /// GitHub 资源代理前缀(国内常见加速线路)。
+  static const List<String> proxyPrefixes = [
+    '', // 官方直连
+    'https://gh-proxy.com/',
+    'https://ghfast.top/',
+    'https://github.moeyy.xyz/',
+  ];
+
+  /// 根据官方 URL 生成候选线路。
+  static List<String> candidates(String officialUrl) {
+    final urls = <String>[officialUrl];
+    if (officialUrl.contains('github.com')) {
+      for (final prefix in proxyPrefixes.where((p) => p.isNotEmpty)) {
+        urls.add('$prefix$officialUrl');
+      }
+    }
+    return urls;
+  }
+}
 
 /// 更新清单。
 class UpdateManifest {
@@ -85,10 +110,14 @@ class UpdateState {
     this.error,
     this.currentVersion = '',
     this.currentBuild = 0,
+    this.activeMirror = '',
+    this.retryCount = 0,
   });
 
   final UpdatePhase phase;
   final UpdateManifest? manifest;
+  final String activeMirror;
+  final int retryCount;
 
   /// 0~100。
   final int progress;
@@ -110,6 +139,8 @@ class UpdateState {
     bool clearError = false,
     String? currentVersion,
     int? currentBuild,
+    String? activeMirror,
+    int? retryCount,
   }) =>
       UpdateState(
         phase: phase ?? this.phase,
@@ -121,6 +152,8 @@ class UpdateState {
         error: clearError ? null : (error ?? this.error),
         currentVersion: currentVersion ?? this.currentVersion,
         currentBuild: currentBuild ?? this.currentBuild,
+        activeMirror: activeMirror ?? this.activeMirror,
+        retryCount: retryCount ?? this.retryCount,
       );
 }
 
@@ -155,6 +188,38 @@ class UpdateNotifier extends Notifier<UpdateState> {
     } catch (_) {}
   }
 
+  /// 并发探测候选线路,返回响应最快且 2xx 的 URL;全失败返回 null。
+  Future<String?> _pickFastest(
+    List<String> candidates, {
+    required String label,
+  }) async {
+    final tried = <String>[];
+    final completer = Completer<String?>();
+    var settled = false;
+    for (final url in candidates) {
+      tried.add(url);
+      _dioInst.head(url).then((resp) {
+        if (!settled && resp.statusCode != null && resp.statusCode! < 400) {
+          settled = true;
+          if (!completer.isCompleted) completer.complete(url);
+        }
+      }).catchError((_) {});
+    }
+    // 探测窗口 6 秒;超时后取首个成功者,否则 null。
+    Future<void>.delayed(const Duration(seconds: 6)).then((_) {
+      if (!settled) {
+        settled = true;
+        if (!completer.isCompleted) completer.complete(null);
+      }
+    });
+    final picked = await completer.future;
+    if (picked == null) {
+      state = state.copyWith(
+          error: '$label 全部线路不可达(${tried.length} 条):请检查网络或更新源');
+    }
+    return picked;
+  }
+
   /// 加载当前版本信息(页面打开时调用)。
   Future<void> loadCurrentVersion() async {
     try {
@@ -166,19 +231,35 @@ class UpdateNotifier extends Notifier<UpdateState> {
     } catch (_) {}
   }
 
-  /// 检查更新。
-  Future<void> check() async {
-    state = state.copyWith(phase: UpdatePhase.checking, clearError: true);
-    final url = await sourceUrl();
-    if (url.isEmpty) {
+  /// 检查更新(自动选最快清单镜像,失败自动换线重试)。
+  Future<void> check({int attempt = 0}) async {
+    state = state.copyWith(
+        phase: UpdatePhase.checking,
+        clearError: true,
+        retryCount: attempt);
+    final source = await sourceUrl();
+    if (source.isEmpty) {
       state = state.copyWith(
           phase: UpdatePhase.error, error: '未配置更新源,请在下方填写清单地址');
       return;
     }
     try {
-      final resp = await _dioInst.get<String>(url);
-      final json =
-          jsonDecode(resp.data ?? '{}');
+      // 每轮尝试把上一次失败最快的线路置后,依次探测。
+      final candidates = UpdateMirrors.candidates(source);
+      final fastest = await _pickFastest(candidates, label: '更新清单');
+      if (fastest == null) {
+        if (attempt < 2) {
+          await Future<void>.delayed(Duration(seconds: 1 + attempt));
+          return check(attempt: attempt + 1);
+        }
+        state = state.copyWith(
+            phase: UpdatePhase.error,
+            error: '清单检查失败:所有线路均不可达(已重试 3 次)');
+        return;
+      }
+      state = state.copyWith(activeMirror: fastest);
+      final resp = await _dioInst.get<String>(fastest);
+      final json = jsonDecode(resp.data ?? '{}');
       final manifest =
           json is Map<String, dynamic> ? UpdateManifest.parse(json) : null;
       if (manifest == null) {
@@ -194,13 +275,21 @@ class UpdateNotifier extends Notifier<UpdateState> {
         clearError: true,
       );
     } catch (e) {
+      // 网络抖动/断网:自动换线路重试,最多 3 次。
+      if (attempt < 2) {
+        state = state.copyWith(
+            error: '连接中断,正在自动重连(${(attempt + 1)}/3)…');
+        await Future<void>.delayed(Duration(seconds: 1 + attempt));
+        return check(attempt: attempt + 1);
+      }
       state = state.copyWith(
-          phase: UpdatePhase.error, error: '检查更新失败:$e');
+          phase: UpdatePhase.error,
+          error: '检查更新失败(已重试 3 次):$e');
     }
   }
 
-  /// 下载新版本 APK(带进度与 SHA256 校验)。
-  Future<void> download() async {
+  /// 下载新版本 APK(自动选最快线路 + 断线重试 + SHA256 校验)。
+  Future<void> download({int attempt = 0}) async {
     final manifest = state.manifest;
     if (manifest == null) return;
     state = state.copyWith(
@@ -208,6 +297,7 @@ class UpdateNotifier extends Notifier<UpdateState> {
         progress: 0,
         receivedMb: 0,
         totalMb: 0,
+        retryCount: attempt,
         clearError: true);
     _cancel = CancelToken();
     try {
@@ -217,8 +307,26 @@ class UpdateNotifier extends Notifier<UpdateState> {
       final target = File('${dir.path}/$fileName');
       if (target.existsSync()) await target.delete();
 
+      // 并发探测最快下载线路。
+      final picked = await _pickFastest(
+        UpdateMirrors.candidates(manifest.url),
+        label: 'APK 下载',
+      );
+      if (picked == null) {
+        if (attempt < 2) {
+          await Future<void>.delayed(Duration(seconds: 1 + attempt));
+          return download(attempt: attempt + 1);
+        }
+        state = state.copyWith(
+            phase: UpdatePhase.error, error: '下载失败:所有镜像线路均不可达(已重试 3 次)');
+        return;
+      }
+      state = state.copyWith(
+          activeMirror: picked,
+          error: '线路已选择:${picked.startsWith("http") ? picked.split("/")[2] : picked}');
+
       final resp = await _dioInst.get<ResponseBody>(
-        manifest.url,
+        picked,
         options: Options(responseType: ResponseType.stream),
         cancelToken: _cancel,
       );
@@ -253,7 +361,14 @@ class UpdateNotifier extends Notifier<UpdateState> {
       state = state.copyWith(
           phase: UpdatePhase.ready, filePath: target.path);
     } catch (e) {
-      state = state.copyWith(phase: UpdatePhase.error, error: '下载失败:$e');
+      if (attempt < 2) {
+        state = state.copyWith(
+            error: '下载中断,正在自动换线重连(${(attempt + 1)}/3)…');
+        await Future<void>.delayed(Duration(seconds: 1 + attempt));
+        return download(attempt: attempt + 1);
+      }
+      state = state.copyWith(
+          phase: UpdatePhase.error, error: '下载失败(已重试 3 次):$e');
     }
   }
 

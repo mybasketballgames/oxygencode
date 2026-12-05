@@ -46,6 +46,17 @@ class ToolRunView {
   bool? ok;
 }
 
+/// 任务清单刷新通知器(每轮结束后 refresh)。
+class TodoRefreshNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void refresh() => state = state + 1;
+}
+
+final todoRefreshProvider =
+    NotifierProvider<TodoRefreshNotifier, int>(TodoRefreshNotifier.new);
+
 /// 聊天页整体状态。
 class ChatState {
   const ChatState({
@@ -56,6 +67,7 @@ class ChatState {
     this.sessionId,
     this.sessionTitle,
     this.queuedCount = 0,
+    this.reconnecting = 0,
   });
 
   /// 会话转录(含工具结果消息)。
@@ -72,6 +84,9 @@ class ChatState {
   /// 排队待发送的消息数。
   final int queuedCount;
 
+  /// 断线自动重连次数(0=未重连)。
+  final int reconnecting;
+
   ChatState copyWith({
     List<ChatMessage>? messages,
     List<ToolRunView>? liveTools,
@@ -81,6 +96,7 @@ class ChatState {
     String? sessionId,
     String? sessionTitle,
     int? queuedCount,
+    int? reconnecting,
   }) =>
       ChatState(
         messages: messages ?? this.messages,
@@ -90,6 +106,7 @@ class ChatState {
         sessionId: sessionId ?? this.sessionId,
         sessionTitle: sessionTitle ?? this.sessionTitle,
         queuedCount: queuedCount ?? this.queuedCount,
+        reconnecting: reconnecting ?? this.reconnecting,
       );
 }
 
@@ -393,7 +410,7 @@ class ChatController extends Notifier<ChatState> {
   // ---------- 公开操作 ----------
 
   /// 发送一条用户消息(或斜杠命令)。忙碌时自动排队,当前轮结束后依次发送。
-  Future<void> send(String text) async {
+  Future<void> send(String text, {int attempt = 0}) async {
     final content = text.trim();
     if (content.isEmpty) return;
 
@@ -402,6 +419,21 @@ class ChatController extends Notifier<ChatState> {
       _queue.add(content);
       state = state.copyWith(queuedCount: _queue.length);
       return;
+    }
+
+    if (attempt > 0) {
+      // 自动重连:移除上一轮追加的用户消息,保留干净历史重新发起。
+      final trimmed = [...state.messages];
+      while (trimmed.isNotEmpty &&
+          trimmed.last.role == ChatRole.user &&
+          trimmed.last.content == content) {
+        trimmed.removeLast();
+        break;
+      }
+      state = state.copyWith(
+          messages: trimmed,
+          reconnecting: attempt,
+          error: '连接中断,正在自动重连($attempt/3)…');
     }
 
     if (content.startsWith('/')) {
@@ -477,14 +509,27 @@ class ChatController extends Notifier<ChatState> {
     _sub = loop.run(effectiveHistory, content).listen(
           (event) => _onAgentEvent(event),
           onError: (Object e) {
-            state = state.copyWith(status: ChatStatus.idle, error: '执行中断:$e');
+            _sub?.cancel();
+            if (attempt < 2) {
+              // 断网/流失败自动重连,最多 3 次。
+              Future<void>.delayed(Duration(seconds: 1 + attempt))
+                  .then((_) => send(content, attempt: attempt + 1));
+              return;
+            }
+            state = state.copyWith(
+                status: ChatStatus.idle,
+                reconnecting: 0,
+                error: '连接失败(已自动重连 3 次):$e');
             _saveSession();
             _endKeepAlive();
             _dequeue();
           },
           onDone: () {
             if (state.status == ChatStatus.streaming) {
-              state = state.copyWith(status: ChatStatus.idle);
+              state = state.copyWith(
+                  status: ChatStatus.idle,
+                  reconnecting: 0,
+                  clearError: true);
               _saveSession();
             }
             _endKeepAlive();
@@ -664,6 +709,10 @@ class ChatController extends Notifier<ChatState> {
         );
       case AgentToolFinished():
         _markLastRunningTool(event.ok);
+        // 任务类工具执行后刷新对话区清单卡。
+        if (event.tool.startsWith('Task')) {
+          ref.read(todoRefreshProvider.notifier).refresh();
+        }
       case AgentToolDenied():
         _markLastRunningTool(false);
       case AgentBlockBreak():
@@ -957,10 +1006,11 @@ class ChatController extends Notifier<ChatState> {
 
   /// 深拷贝历史(去除尾空助手消息)。
   List<ChatMessage> _cleanHistory(List<ChatMessage> messages) {
+    // system 消息仅用于 UI 分块/压缩断点;发给模型时转成 user 文本,
+    // 否则断点摘要会丢失(用户消息仍原文保留)。
     final msgs = messages
-        .where((m) => m.role != ChatRole.system)
         .map((m) => ChatMessage(
-              role: m.role,
+              role: m.role == ChatRole.system ? ChatRole.user : m.role,
               content: m.content,
               thinking: m.thinking,
               toolCalls: m.toolCalls,
@@ -1086,6 +1136,16 @@ class ChatController extends Notifier<ChatState> {
         title: state.sessionTitle,
       );
     } catch (_) {}
+  }
+
+  /// 当前任务清单(对话区清单卡显示)。
+  Future<List<TodoItem>> loadTodos() async {
+    try {
+      final services = await _buildServices();
+      return services.todos.items;
+    } catch (_) {
+      return const [];
+    }
   }
 }
 
