@@ -10,6 +10,7 @@ import '../chat/chat_controller.dart';
 import '../plugins/plugins_page.dart';
 import '../terminal/terminal_page.dart';
 import 'env_page.dart';
+import 'permission_settings_page.dart';
 import 'settings_controller.dart';
 
 /// 设置页:外观 / Linux 环境 / 终端 / 插件 / 模型供应商 / 数据 / 关于。
@@ -63,6 +64,15 @@ class SettingsPage extends ConsumerWidget {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const PluginsPage()),
+            ),
+          ),
+          _NavTile(
+            icon: Icons.shield_outlined,
+            title: '权限',
+            subtitle: '默认权限模式、Bash 放行前缀',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const PermissionSettingsPage()),
             ),
           ),
           const SizedBox(height: 8),

@@ -179,17 +179,76 @@ class WebSearchToggleNotifier extends Notifier<bool> {
 final webSearchEnabledProvider =
     NotifierProvider<WebSearchToggleNotifier, bool>(WebSearchToggleNotifier.new);
 
-/// 权限模式(计划模式胶囊 / 设置页都可切换)。
+/// 权限模式(计划模式胶囊 / 设置页都可切换;默认值持久化)。
 class PermissionModeNotifier extends Notifier<PermissionMode> {
   @override
-  PermissionMode build() => PermissionMode.defaultMode;
+  PermissionMode build() {
+    Future.microtask(() => _load());
+    return PermissionMode.defaultMode;
+  }
 
-  void set(PermissionMode mode) => state = mode;
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getString('oxy.permissionMode');
+      if (v != null) {
+        state = PermissionMode.values.firstWhere(
+          (m) => m.name == v,
+          orElse: () => PermissionMode.defaultMode,
+        );
+      }
+    } catch (_) {}
+  }
+
+  void set(PermissionMode mode) {
+    state = mode;
+    SharedPreferences.getInstance()
+        .then((p) => p.setString('oxy.permissionMode', mode.name));
+  }
 
   void togglePlan() => state = state == PermissionMode.plan
       ? PermissionMode.defaultMode
       : PermissionMode.plan;
 }
+
+/// 用户自定义的 Bash 放行前缀(权限设置页维护,持久化)。
+class AllowedPrefixesNotifier extends Notifier<List<String>> {
+  @override
+  List<String> build() {
+    Future.microtask(() => _load());
+    return const [];
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      state = prefs.getStringList('oxy.bashPrefixes') ?? const [];
+    } catch (_) {}
+  }
+
+  Future<void> _persist() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList('oxy.bashPrefixes', state);
+    } catch (_) {}
+  }
+
+  void add(String prefix) {
+    final p = prefix.trim();
+    if (p.isEmpty || state.contains(p)) return;
+    state = [...state, p];
+    _persist();
+  }
+
+  void remove(String prefix) {
+    state = state.where((e) => e != prefix).toList();
+    _persist();
+  }
+}
+
+final allowedPrefixesProvider =
+    NotifierProvider<AllowedPrefixesNotifier, List<String>>(
+        AllowedPrefixesNotifier.new);
 
 final permissionModeProvider =
     NotifierProvider<PermissionModeNotifier, PermissionMode>(
@@ -349,7 +408,15 @@ class ChatController extends Notifier<ChatState> {
       sessionTitle: state.sessionTitle ?? _titleFrom(content),
     );
 
-    final pm = PermissionManager(mode: ref.read(permissionModeProvider));
+    // 权限:默认规则 + 用户自定义放行前缀。
+    final pm = PermissionManager(
+      mode: ref.read(permissionModeProvider),
+      rules: [
+        ...PermissionManager.defaultRules(),
+        for (final prefix in ref.read(allowedPrefixesProvider))
+          PermissionRule(tool: 'Bash', pattern: prefix, allow: true),
+      ],
+    );
     final hooks = await HookManager.load(services.workspace.rootPath);
     final thinkingLevel = ref.read(thinkingLevelProvider);
     final loop = AgentLoop(

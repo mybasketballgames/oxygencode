@@ -45,6 +45,18 @@ class ReadTool extends Tool {
     if (!file.existsSync()) {
       return ToolResult.error('文件不存在:${services.workspace.display(path)}');
     }
+    // 二进制/图片保护:避免把图片当文本读出乱码刷屏。
+    const binaryExt = {
+      'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'icns',
+      'pdf', 'zip', 'gz', 'tar', 'apk', 'aab', 'so', 'jar', 'bin',
+      'mp4', 'mp3', 'wav', 'ogg', 'ttf', 'otf', 'woff', 'woff2',
+    };
+    final ext = path.contains('.') ? path.split('.').last.toLowerCase() : '';
+    if (binaryExt.contains(ext)) {
+      return ToolResult.error(
+          '${services.workspace.display(path)} 是二进制/媒体文件,无法按文本读取。'
+          '如需处理请用 Bash 工具(需安装 Linux 环境),或让用户直接查看。');
+    }
     try {
       final lines = file.readAsLinesSync();
       final total = lines.length;

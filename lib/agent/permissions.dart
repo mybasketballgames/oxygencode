@@ -82,15 +82,16 @@ class PermissionManager {
   PermissionManager({
     this.mode = PermissionMode.defaultMode,
     List<PermissionRule>? rules,
-  }) : _rules = rules ?? _defaultRules();
+  }) : _rules = rules ?? defaultRules();
 
   PermissionMode mode;
   final List<PermissionRule> _rules;
   final Set<String> _sessionGrants = {};
 
-  static List<PermissionRule> _defaultRules() => [
-        // 常见安全只读命令预授权。
-        const PermissionRule(tool: 'Bash', pattern: 'git status*', allow: true),
+  /// 默认规则(常见安全只读命令预授权)。
+  static List<PermissionRule> defaultRules() => [
+        const PermissionRule(
+            tool: 'Bash', pattern: 'git status*', allow: true),
         const PermissionRule(tool: 'Bash', pattern: 'git diff*', allow: true),
         const PermissionRule(tool: 'Bash', pattern: 'git log*', allow: true),
         const PermissionRule(tool: 'Bash', pattern: 'ls *', allow: true),

@@ -1,8 +1,13 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
+import '../../agent/context.dart';
 import '../../agent/permissions.dart';
+import '../../agent/workspace.dart';
 import '../../design/tokens.dart';
 import '../../llm/protocol.dart';
 import '../../features/chat/chat_controller.dart';
@@ -120,11 +125,18 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   void _showApprovalDialog(PendingApproval approval) {
     final p = OxyPalette.of(context);
+    // 可通过点外部/返回键关闭:关闭视为拒绝,保证 Agent 循环不会悬挂。
     showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => PopScope(
-        canPop: false,
+      barrierDismissible: true,
+      builder: (dialogContext) => PopScope<void>(
+        canPop: true,
+        onPopInvokedWithResult: (didPop, result) {
+          if (didPop && !approval.completer.isCompleted) {
+            approval.completer
+                .complete(const PermissionDecision(allowed: false));
+          }
+        },
         child: AlertDialog(
           backgroundColor: p.canvas,
           surfaceTintColor: Colors.transparent,
@@ -787,7 +799,7 @@ class _ToolResultsBlock extends StatelessWidget {
   }
 }
 
-/// 输入条:模式胶囊 + 文本框 + 三态发送键。
+/// 输入条:附件区 + 模式胶囊 + 文本框 + 三按钮(上下文圆圈/上传/发送)。
 class _Composer extends ConsumerStatefulWidget {
   const _Composer();
 
@@ -797,6 +809,7 @@ class _Composer extends ConsumerStatefulWidget {
 
 class _ComposerState extends ConsumerState<_Composer> {
   final TextEditingController _textCtrl = TextEditingController();
+  final List<_Attachment> _attachments = [];
 
   @override
   void dispose() {
@@ -815,10 +828,16 @@ class _ComposerState extends ConsumerState<_Composer> {
     final contextLimit = ref.watch(contextLimitProvider);
     final planMode = ref.watch(permissionModeProvider) == PermissionMode.plan;
     final busy = streaming || compacting;
-    final hasText = _textCtrl.text.trim().isNotEmpty;
+    final hasContent = _textCtrl.text.trim().isNotEmpty || _attachments.isNotEmpty;
     final thinkingLabel = thinkingLevel == 0
         ? '深度思考'
         : '思考·${ThinkingLevelNotifier.labels[thinkingLevel]}';
+
+    // 上下文用量圆圈数据。
+    final usedTokens = ContextManager.estimateTokens(chat.messages);
+    final ratio = contextLimit > 0
+        ? (usedTokens / contextLimit).clamp(0.0, 1.0)
+        : 0.0;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -826,6 +845,22 @@ class _ComposerState extends ConsumerState<_Composer> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // 附件 chips。
+          if (_attachments.isNotEmpty) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (var i = 0; i < _attachments.length; i++)
+                  _AttachmentChip(
+                    attachment: _attachments[i],
+                    p: p,
+                    onRemove: () => setState(() => _attachments.removeAt(i)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+          ],
           // 模式胶囊行(Wrap 防小屏溢出)。
           Wrap(
             spacing: 8,
@@ -854,16 +889,10 @@ class _ComposerState extends ConsumerState<_Composer> {
                 onTap: () =>
                     ref.read(webSearchEnabledProvider.notifier).toggle(),
               ),
-              _ModeCapsule(
-                icon: Icons.memory,
-                label: '上下文 ${ContextLimitNotifier.labelOf(contextLimit)}',
-                active: contextLimit > 32000,
-                p: p,
-                onTap: () => _showContextLimitSheet(),
-              ),
             ],
           ),
           const SizedBox(height: 8),
+          // 输入框 + 三按钮(左:上下文圆圈;中:上传;右:发送)。
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -880,10 +909,24 @@ class _ComposerState extends ConsumerState<_Composer> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+              _ContextRingButton(
+                ratio: ratio,
+                usedTokens: usedTokens,
+                limitTokens: contextLimit,
+                p: p,
+                onTap: () => _showContextLimitSheet(),
+              ),
+              const SizedBox(width: 6),
+              _UploadButton(
+                p: p,
+                hasAttachments: _attachments.isNotEmpty,
+                onTap: () => _showUploadSheet(),
+              ),
+              const SizedBox(width: 6),
               _SendButton(
                 streaming: busy,
-                enabled: hasText || busy,
+                enabled: hasContent || busy,
                 p: p,
                 onTap: busy
                     ? () => ref.read(chatControllerProvider.notifier).stop()
@@ -896,11 +939,106 @@ class _ComposerState extends ConsumerState<_Composer> {
     );
   }
 
-  void _send() {
-    final text = _textCtrl.text;
+  Future<void> _send() async {
+    var text = _textCtrl.text.trim();
+    if (text.isEmpty && _attachments.isEmpty) return;
+    if (_attachments.isNotEmpty) {
+      final buf = StringBuffer(text.isEmpty ? '请处理以下附件:' : text);
+      buf.writeln();
+      buf.writeln();
+      buf.writeln('[附件已保存到工作区]');
+      for (final a in _attachments) {
+        buf.writeln('- ${a.path}${a.isImage ? "(图片)" : ""}');
+      }
+      text = buf.toString();
+    }
     ref.read(chatControllerProvider.notifier).send(text);
     _textCtrl.clear();
-    setState(() {});
+    setState(() => _attachments.clear());
+  }
+
+  /// 上传弹层:文件 / 图片。
+  void _showUploadSheet() {
+    final p = OxyPalette.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('添加附件(保存到工作区 uploads/)',
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary)),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: Icon(Icons.image_outlined, color: p.brand),
+                title: const Text('选择图片'),
+                subtitle: Text('保存到工作区,可让 AI 查看元信息或处理',
+                    style: TextStyle(fontSize: 11, color: p.textTertiary)),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _pickAndAttach(images: true);
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.upload_file_outlined, color: p.brand),
+                title: const Text('选择文件'),
+                subtitle: Text('任意类型,保存到工作区供 AI 读写',
+                    style: TextStyle(fontSize: 11, color: p.textTertiary)),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _pickAndAttach(images: false);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndAttach({required bool images}) async {
+    try {
+      // file_picker 13.x:静态方法;pickFiles 返回列表(取消为空),pickFile 单选。
+      final List<PlatformFile> picked;
+      if (images) {
+        picked = await FilePicker.pickFiles(type: FileType.image);
+      } else {
+        final single = await FilePicker.pickFile(type: FileType.any);
+        picked = single == null ? const [] : [single];
+      }
+      if (picked.isEmpty) return;
+      final ws = await Workspace.instance();
+      final uploadDir = Directory('${ws.rootPath}/uploads');
+      await uploadDir.create(recursive: true);
+      final added = <_Attachment>[];
+      const imageExts = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'};
+      for (final f in picked) {
+        final srcPath = f.path;
+        if (srcPath == null) continue;
+        final stamp = DateTime.now().millisecondsSinceEpoch;
+        final safeName = f.name.replaceAll(RegExp(r'[^\w.\-\u4e00-\u9fa5]'), '_');
+        final dest = '${uploadDir.path}/${stamp}_$safeName';
+        await File(srcPath).copy(dest);
+        final ext = (f.extension ?? '').toLowerCase();
+        added.add(_Attachment(
+          name: f.name,
+          path: dest,
+          isImage: imageExts.contains(ext),
+        ));
+      }
+      if (!mounted) return;
+      setState(() => _attachments.addAll(added));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('选择文件失败:$e')),
+      );
+    }
   }
 
   /// 思考强度选择弹层。
@@ -1053,6 +1191,160 @@ class _ModeCapsule extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 附件。
+class _Attachment {
+  _Attachment({
+    required this.name,
+    required this.path,
+    required this.isImage,
+  });
+  final String name;
+  final String path;
+  final bool isImage;
+}
+
+/// 附件 chip。
+class _AttachmentChip extends StatelessWidget {
+  const _AttachmentChip({
+    required this.attachment,
+    required this.p,
+    required this.onRemove,
+  });
+
+  final _Attachment attachment;
+  final OxyPalette p;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: p.surface1,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: p.divider),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            attachment.isImage ? Icons.image : Icons.description,
+            size: 14,
+            color: p.brand,
+          ),
+          const SizedBox(width: 5),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: Text(
+              attachment.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: p.textSecondary),
+            ),
+          ),
+          const SizedBox(width: 4),
+          InkWell(
+            onTap: onRemove,
+            child: Icon(Icons.close, size: 13, color: p.textTertiary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 上下文用量圆圈按钮(左键):环形进度 + 百分比,点击调节额度。
+class _ContextRingButton extends StatelessWidget {
+  const _ContextRingButton({
+    required this.ratio,
+    required this.usedTokens,
+    required this.limitTokens,
+    required this.p,
+    required this.onTap,
+  });
+
+  final double ratio;
+  final int usedTokens;
+  final int limitTokens;
+  final OxyPalette p;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ringColor = ratio > 0.9 ? p.danger : (ratio > 0.7 ? p.warning : p.brand);
+    return InkWell(
+      borderRadius: BorderRadius.circular(22),
+      onTap: onTap,
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            SizedBox(
+              width: 38,
+              height: 38,
+              child: CircularProgressIndicator(
+                value: ratio <= 0 ? null : ratio,
+                strokeWidth: 3.5,
+                strokeCap: StrokeCap.round,
+                color: ringColor,
+                backgroundColor: p.surface2,
+              ),
+            ),
+            Text(
+              '${(ratio * 100).round()}%',
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w600,
+                color: p.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 上传按钮(中键)。
+class _UploadButton extends StatelessWidget {
+  const _UploadButton({
+    required this.p,
+    required this.hasAttachments,
+    required this.onTap,
+  });
+
+  final OxyPalette p;
+  final bool hasAttachments;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(22),
+      onTap: onTap,
+      child: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: hasAttachments ? OxyColors.brandSoftLight : p.surface1,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: hasAttachments ? p.brand : p.divider,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Icon(
+          Icons.add_circle_outline,
+          size: 21,
+          color: hasAttachments ? p.brand : p.textSecondary,
         ),
       ),
     );
