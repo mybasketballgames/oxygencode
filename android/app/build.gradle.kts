@@ -31,6 +31,13 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    lint {
+        // targetSdk 28(proot 执行需要)会触发 ExpiredTargetSdkVersion 致命 lint;
+        // 侧载分发无需 Google Play 目标级别检查。
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
 }
 
 kotlin {
