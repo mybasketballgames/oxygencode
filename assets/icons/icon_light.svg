@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <!-- 柔和渐变底:轻盈、通透 -->
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F2FBF8"/>
+      <stop offset="1" stop-color="#D9F3E6"/>
+    </linearGradient>
+    <!-- 品牌色:沉稳青绿 -->
+    <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14B8A6"/>
+      <stop offset="1" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 圆角方底(squircle) -->
+  <rect width="256" height="256" rx="64" fill="url(#bg)"/>
+
+  <!-- 母题:开口圆环,缺口朝上 -->
+  <path d="M151.3 104.7 A33 33 0 1 1 104.7 104.7"
+        fill="none" stroke="url(#mark)" stroke-width="15" stroke-linecap="round"/>
+
+  <!-- 母题:一枚圆点,呼应 O₂ -->
+  <circle cx="128" cy="60" r="9" fill="url(#mark)"/>
+</svg>

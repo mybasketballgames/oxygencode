@@ -135,8 +135,22 @@ class OpenAiCompatibleClient {
 }
 
 /// OpenAI 兼容流数据解析器(纯逻辑,可单测)。
+///
+/// 工具调用累积特别处理了各家网关的非标实现:
+/// - `index` 缺失(部分兼容网关)→ 按顺序自动分配;
+/// - 同一帧携带 id+name+完整 arguments → 同时产出 Start 与 ArgsDelta;
+/// - 续传帧重发 id/name → 不重复 Start;
+/// - 同 index 但不同 id → 视为新调用重新分配,避免参数互相覆盖。
 class OpenAiStreamParser {
-  final Map<int, bool> _toolStarted = {};
+  /// 已开始的工具调用:有效 index → 调用 id。
+  final Map<int, String> _started = {};
+
+  /// 最近一次开始的有效 index(无 index 的续传帧追加到此)。
+  int _lastStartedIndex = -1;
+
+  int _autoSeq = 0;
+
+  int _autoIndex() => _autoSeq++;
 
   /// 把一条 `data:` JSON 帧映射为零或多个统一事件。
   List<LlmEvent> parse(Map<String, dynamic> json) {
@@ -163,22 +177,81 @@ class OpenAiStreamParser {
     if (toolCalls is List) {
       for (final raw in toolCalls.whereType<Map>()) {
         final tc = Map<String, dynamic>.from(raw);
-        final index = (tc['index'] as int?) ?? 0;
         final fn = Map<String, dynamic>.from(tc['function'] ?? const {});
         final id = tc['id'] as String?;
         final name = fn['name'] as String?;
-        if ((id != null && id.isNotEmpty) || (name != null && name.isNotEmpty)) {
-          _toolStarted[index] = true;
-          events.add(ToolCallStart(
-            index: index,
-            id: id ?? '',
-            name: name ?? '',
-          ));
-        } else if (_toolStarted[index] ?? false) {
-          final args = fn['arguments'] as String?;
-          if (args != null && args.isNotEmpty) {
-            events.add(ToolCallArgsDelta(index: index, argsDelta: args));
+        final args = fn['arguments'] as String?;
+        final hasIdentity =
+            (id != null && id.isNotEmpty) || (name != null && name.isNotEmpty);
+
+        // 解析显式 index(兼容数字与字符串两种下发形式)。
+        int? idx;
+        final rawIdx = tc['index'];
+        if (rawIdx is int) {
+          idx = rawIdx;
+        } else if (rawIdx is num) {
+          idx = rawIdx.toInt();
+        } else if (rawIdx is String) {
+          idx = int.tryParse(rawIdx);
+        }
+
+        if (idx != null && _started.containsKey(idx)) {
+          final storedId = _started[idx]!;
+          final incomingId =
+              (id != null && id.isNotEmpty) ? id : null;
+          final isDifferentCall =
+              incomingId != null && incomingId != storedId;
+          if (!isDifferentCall) {
+            // 续传帧(即使重发 id/name 也不重复 Start)。
+            _lastStartedIndex = idx;
+            if (args != null && args.isNotEmpty) {
+              events.add(ToolCallArgsDelta(index: idx, argsDelta: args));
+            }
+            continue;
           }
+          // 不同 id 视为新调用,走下方新开始逻辑(idx 置空重新分配)。
+          idx = null;
+        }
+
+        if (hasIdentity) {
+          int effective = idx ?? _autoIndex();
+          while (_started.containsKey(effective)) {
+            effective = _autoIndex();
+          }
+          final callId =
+              (id != null && id.isNotEmpty) ? id : 'tc${_autoSeq++}';
+          _started[effective] = callId;
+          _lastStartedIndex = effective;
+          events.add(ToolCallStart(
+              index: effective, id: callId, name: name ?? ''));
+          if (args != null && args.isNotEmpty) {
+            // 同帧携带完整参数:Start 与 Args 一并产出(此前会丢参)。
+            events.add(ToolCallArgsDelta(index: effective, argsDelta: args));
+          }
+          continue;
+        }
+
+        // 无身份:追加到最近开始的调用;若从未开始则新建。
+        int? target = _lastStartedIndex >= 0 ? _lastStartedIndex : null;
+        if (target == null || (idx != null && target != idx)) {
+          // 指定的 idx 已跟踪则复用,否则新开一个调用。
+          if (idx != null && _started.containsKey(idx)) {
+            target = idx;
+          } else {
+            int n = _autoIndex();
+            while (_started.containsKey(n)) {
+              n = _autoIndex();
+            }
+            final callId = 'tc${_autoSeq++}';
+            _started[n] = callId;
+            _lastStartedIndex = n;
+            events.add(ToolCallStart(index: n, id: callId, name: ''));
+            target = n;
+          }
+        }
+        final finalTarget = target;
+        if (args != null && args.isNotEmpty) {
+          events.add(ToolCallArgsDelta(index: finalTarget, argsDelta: args));
         }
       }
     }

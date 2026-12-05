@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
@@ -109,6 +110,31 @@ class _HomePageState extends ConsumerState<HomePage> {
                           compacting: chat.status == ChatStatus.compacting,
                           error: chat.error,
                           scrollController: _scrollController,
+                          canModify: chat.status == ChatStatus.idle,
+                          onDeleteAt: (index) => ref
+                              .read(chatControllerProvider.notifier)
+                              .deleteMessageAt(index),
+                          onRecall: () {
+                            final text = ref
+                                .read(chatControllerProvider.notifier)
+                                .recallLastTurn();
+                            if (!mounted) return;
+                            if (text != null && text.isNotEmpty) {
+                              Clipboard.setData(ClipboardData(text: text));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: Text(
+                                        '已撤回上一轮,原输入已复制到剪贴板')),
+                              );
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('已撤回上一轮')),
+                              );
+                            }
+                          },
+                          onRetry: () => ref
+                              .read(chatControllerProvider.notifier)
+                              .retryLast(),
                         ),
                 ),
                 const _Composer(),
@@ -173,6 +199,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   approval.completer
                       .complete(const PermissionDecision(allowed: false));
                 }
+                Navigator.of(dialogContext).pop();
               },
               child: const Text('拒绝'),
             ),
@@ -182,6 +209,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   approval.completer.complete(const PermissionDecision(
                       allowed: true, remember: true));
                 }
+                Navigator.of(dialogContext).pop();
               },
               child: const Text('本次会话允许'),
             ),
@@ -192,6 +220,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   approval.completer
                       .complete(const PermissionDecision(allowed: true));
                 }
+                Navigator.of(dialogContext).pop();
               },
               child: const Text('允许'),
             ),
@@ -466,6 +495,10 @@ class _MessageList extends StatelessWidget {
     required this.compacting,
     required this.error,
     required this.scrollController,
+    required this.onDeleteAt,
+    required this.onRecall,
+    required this.onRetry,
+    required this.canModify,
   });
 
   final List<ChatMessage> messages;
@@ -474,13 +507,19 @@ class _MessageList extends StatelessWidget {
   final bool compacting;
   final String? error;
   final ScrollController scrollController;
+  final void Function(int index) onDeleteAt;
+  final VoidCallback onRecall;
+  final VoidCallback onRetry;
+  final bool canModify;
 
   @override
   Widget build(BuildContext context) {
     final p = OxyPalette.of(context);
     final compactRow = compacting ? 1 : 0;
     final errorRow = error == null ? 0 : 1;
-    final totalExtra = liveTools.length + compactRow + errorRow;
+    final recallRow =
+        (canModify && messages.any((m) => m.role == ChatRole.user)) ? 1 : 0;
+    final totalExtra = liveTools.length + compactRow + errorRow + recallRow;
     return ListView.builder(
       controller: scrollController,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -517,22 +556,102 @@ class _MessageList extends StatelessWidget {
               ),
             );
           }
-          // 错误行。
+          if (recallRow == 1 && k == compactRow) {
+            return Center(
+              child: TextButton.icon(
+                icon: Icon(Icons.undo, size: 14, color: p.textTertiary),
+                label: Text('撤回上一轮',
+                    style:
+                        TextStyle(fontSize: 12, color: p.textTertiary)),
+                onPressed: onRecall,
+              ),
+            );
+          }
+          // 错误行(含重试入口)。
           return Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(error ?? '',
-                style: TextStyle(fontSize: 12, color: p.danger)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(error ?? '',
+                    style:
+                        TextStyle(fontSize: 12, color: p.danger)),
+                const SizedBox(height: 4),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8)),
+                  icon: Icon(Icons.refresh, size: 14, color: p.brand),
+                  label: Text('重试',
+                      style: TextStyle(
+                          fontSize: 12, color: p.brand)),
+                  onPressed: onRetry,
+                ),
+              ],
+            ),
           );
         }
         final m = messages[i];
         if (m.role == ChatRole.user) {
-          return _UserBubble(text: m.content, p: p);
+          return GestureDetector(
+            onLongPress: () =>
+                _showMessageActions(context, i, m, isUser: true),
+            child: _UserBubble(text: m.content, p: p),
+          );
         }
         if (m.role == ChatRole.tool) {
           return _ToolResultsBlock(results: m.toolResults ?? const [], p: p);
         }
-        return _AssistantMessage(message: m, p: p);
+        return GestureDetector(
+          onLongPress: () =>
+              _showMessageActions(context, i, m, isUser: false),
+          child: _AssistantMessage(message: m, p: p),
+        );
       },
+    );
+  }
+
+  /// 消息长按操作:复制全文 / 删除该条。
+  void _showMessageActions(
+    BuildContext context,
+    int index,
+    ChatMessage m, {
+    required bool isUser,
+  }) {
+    final p = OxyPalette.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: Icon(Icons.copy_all_outlined, size: 20, color: p.brand),
+                title: const Text('复制全文'),
+                onTap: () {
+                  final messenger = ScaffoldMessenger.of(context);
+                  Clipboard.setData(ClipboardData(text: m.content));
+                  Navigator.pop(sheetContext);
+                  messenger.showSnackBar(
+                    const SnackBar(content: Text('已复制到剪贴板')),
+                  );
+                },
+              ),
+              if (canModify)
+                ListTile(
+                  leading:
+                      Icon(Icons.delete_outline, size: 20, color: p.danger),
+                  title: const Text('删除该条'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    onDeleteAt(index);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -609,7 +728,27 @@ class _AssistantMessageState extends State<_AssistantMessage> {
             DefaultTextStyle.merge(
               style:
                   TextStyle(fontSize: 15, height: 1.5, color: p.textPrimary),
-              child: GptMarkdown(m.content),
+              child: GptMarkdown(
+                m.content,
+                useDollarSignsForLatex: true,
+                // 代码块/行内码/表格深浅自适应,修复深色主题不变色问题。
+                styleSheet: GptMarkdownStyleSheet(
+                  codeBlock: CodeBlockStyle(
+                    backgroundColor: p.surface1,
+                    textColor: p.textPrimary,
+                    borderColor: p.divider,
+                  ),
+                  inlineCode: InlineCodeStyle(
+                    color: p.textPrimary,
+                    backgroundColor: p.surface2,
+                  ),
+                  table: TableStyle(
+                    borderColor: p.divider,
+                    headerBackground: p.surface2,
+                    rowStripeColor: p.surface1,
+                  ),
+                ),
+              ),
             ),
         ],
       ),
@@ -685,8 +824,8 @@ class _ThinkingPanel extends StatelessWidget {
   }
 }
 
-/// 实时工具运行行。
-class _ToolRunRow extends StatelessWidget {
+/// 实时工具运行行(可展开查看输出详情)。
+class _ToolRunRow extends StatefulWidget {
   const _ToolRunRow({
     required this.tool,
     required this.summary,
@@ -700,97 +839,207 @@ class _ToolRunRow extends StatelessWidget {
   final OxyPalette p;
 
   @override
+  State<_ToolRunRow> createState() => _ToolRunRowState();
+}
+
+class _ToolRunRowState extends State<_ToolRunRow> {
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
-    final running = ok == null;
-    final color = running ? p.textTertiary : (ok! ? p.success : p.danger);
+    final p = widget.p;
+    final running = widget.ok == null;
+    final color =
+        running ? p.textTertiary : (widget.ok! ? p.success : p.danger);
+    final hasDetail = widget.summary.length > 60;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 3),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
         color: p.surface1,
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Row(
+      child: Column(
         children: [
-          running
-              ? SizedBox(
-                  width: 13,
-                  height: 13,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: p.brand),
-                )
-              : Icon(
-                  ok! ? Icons.check_circle_outline : Icons.error_outline,
-                  size: 15,
-                  color: color,
-                ),
-          const SizedBox(width: 8),
-          Text(
-            tool,
-            style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: p.textPrimary),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              summary,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: p.textSecondary),
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: hasDetail ? () => setState(() => _expanded = !_expanded) : null,
+            child: Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              child: Row(
+                children: [
+                  running
+                      ? SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: p.brand),
+                        )
+                      : Icon(
+                          widget.ok!
+                              ? Icons.check_circle_outline
+                              : Icons.error_outline,
+                          size: 15,
+                          color: color,
+                        ),
+                  const SizedBox(width: 8),
+                  Text(
+                    widget.tool,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: p.textPrimary),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.summary.split('\n').first,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12, color: p.textSecondary),
+                    ),
+                  ),
+                  if (hasDetail)
+                    Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      size: 15,
+                      color: p.textTertiary,
+                    ),
+                ],
+              ),
             ),
           ),
+          if (_expanded && hasDetail)
+            Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(maxHeight: 200),
+              margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: p.canvas,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: p.divider),
+              ),
+              child: SingleChildScrollView(
+                child: Text(
+                  widget.summary,
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.4,
+                    fontFamily: 'monospace',
+                    color: p.textSecondary,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-/// 历史工具结果折叠块。
-class _ToolResultsBlock extends StatelessWidget {
+/// 历史工具结果块:每行可展开查看完整输出(保持详细显示)。
+class _ToolResultsBlock extends StatefulWidget {
   const _ToolResultsBlock({required this.results, required this.p});
 
   final List<ToolResultPayload> results;
   final OxyPalette p;
 
   @override
+  State<_ToolResultsBlock> createState() => _ToolResultsBlockState();
+}
+
+class _ToolResultsBlockState extends State<_ToolResultsBlock> {
+  final Set<int> _expanded = {};
+
+  @override
   Widget build(BuildContext context) {
+    final results = widget.results;
+    final p = widget.p;
     if (results.isEmpty) return const SizedBox.shrink();
     return Column(
       children: [
-        for (final r in results)
+        for (var i = 0; i < results.length; i++)
           Container(
             margin: const EdgeInsets.symmetric(vertical: 3),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
               color: p.surface1,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Row(
+            child: Column(
               children: [
-                Icon(
-                  r.isError ? Icons.error_outline : Icons.check_circle_outline,
-                  size: 15,
-                  color: r.isError ? p.danger : p.success,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  r.toolName,
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: p.textPrimary),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    r.content.split('\n').first,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: p.textSecondary),
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => setState(() {
+                    if (!_expanded.remove(i)) _expanded.add(i);
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 7),
+                    child: Row(
+                      children: [
+                        Icon(
+                          results[i].isError
+                              ? Icons.error_outline
+                              : Icons.check_circle_outline,
+                          size: 15,
+                          color: results[i].isError ? p.danger : p.success,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          results[i].toolName,
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: p.textPrimary),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            results[i].content.split('\n').first,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 12, color: p.textSecondary),
+                          ),
+                        ),
+                        Icon(
+                          _expanded.contains(i)
+                              ? Icons.keyboard_arrow_up
+                              : Icons.keyboard_arrow_down,
+                          size: 15,
+                          color: p.textTertiary,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
+                if (_expanded.contains(i))
+                  Container(
+                    width: double.infinity,
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: p.canvas,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: p.divider),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Text(
+                        results[i].content,
+                        style: TextStyle(
+                          fontSize: 11,
+                          height: 1.4,
+                          fontFamily: 'monospace',
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -861,6 +1110,28 @@ class _ComposerState extends ConsumerState<_Composer> {
             ),
             const SizedBox(height: 6),
           ],
+          // 排队提示。
+          if (chat.queuedCount > 0) ...[
+            Row(
+              children: [
+                Icon(Icons.low_priority, size: 13, color: p.textTertiary),
+                const SizedBox(width: 6),
+                Text(
+                  '队列中 ${chat.queuedCount} 条,当前回复结束后自动发送',
+                  style: TextStyle(fontSize: 11, color: p.textTertiary),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () =>
+                      ref.read(chatControllerProvider.notifier).clearQueue(),
+                  child: Text('清空',
+                      style:
+                          TextStyle(fontSize: 11, color: p.textSecondary)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+          ],
           // 模式胶囊行(Wrap 防小屏溢出)。
           Wrap(
             spacing: 8,
@@ -926,10 +1197,22 @@ class _ComposerState extends ConsumerState<_Composer> {
               const SizedBox(width: 6),
               _SendButton(
                 streaming: busy,
+                hasQueuedText: busy && hasContent,
                 enabled: hasContent || busy,
                 p: p,
                 onTap: busy
-                    ? () => ref.read(chatControllerProvider.notifier).stop()
+                    ? (hasContent
+                        // 忙碌且有输入 → 加入队列。
+                        ? () {
+                            ref
+                                .read(chatControllerProvider.notifier)
+                                .send(_textCtrl.text);
+                            _textCtrl.clear();
+                            setState(() {});
+                          }
+                        // 忙碌且无输入 → 中断当前执行。
+                        : () =>
+                            ref.read(chatControllerProvider.notifier).stop())
                     : _send,
               ),
             ],
@@ -1065,7 +1348,7 @@ class _ComposerState extends ConsumerState<_Composer> {
                 style: TextStyle(fontSize: 11, color: p.textTertiary),
               ),
               const SizedBox(height: 12),
-              for (var i = 0; i < 4; i++)
+              for (var i = 0; i < ThinkingLevelNotifier.labels.length; i++)
                 ListTile(
                   dense: true,
                   leading: Icon(
@@ -1287,15 +1570,13 @@ class _ContextRingButton extends StatelessWidget {
         child: Stack(
           alignment: Alignment.center,
           children: [
-            SizedBox(
-              width: 38,
-              height: 38,
-              child: CircularProgressIndicator(
-                value: ratio <= 0 ? null : ratio,
-                strokeWidth: 3.5,
-                strokeCap: StrokeCap.round,
+            // 自绘确定进度圆环(0% 时为完整空环,无加载动画观感)。
+            CustomPaint(
+              size: const Size(38, 38),
+              painter: _RingPainter(
+                ratio: ratio.clamp(0.0, 1.0),
                 color: ringColor,
-                backgroundColor: p.surface2,
+                track: p.surface2,
               ),
             ),
             Text(
@@ -1311,6 +1592,51 @@ class _ContextRingButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 环形进度画笔:背景全环 + 从 12 点方向顺时针的进度弧。
+class _RingPainter extends CustomPainter {
+  _RingPainter({
+    required this.ratio,
+    required this.color,
+    required this.track,
+  });
+
+  final double ratio;
+  final Color color;
+  final Color track;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.width - 4) / 2;
+    final trackPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5
+      ..strokeCap = StrokeCap.round
+      ..color = track;
+    canvas.drawCircle(center, radius, trackPaint);
+    if (ratio > 0) {
+      final progressPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.5
+        ..strokeCap = StrokeCap.round
+        ..color = color;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        -3.141592653589793 / 2,
+        2 * 3.141592653589793 * ratio,
+        false,
+        progressPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter oldDelegate) =>
+      oldDelegate.ratio != ratio ||
+      oldDelegate.color != color ||
+      oldDelegate.track != track;
 }
 
 /// 上传按钮(中键)。
@@ -1351,26 +1677,30 @@ class _UploadButton extends StatelessWidget {
   }
 }
 
-/// 三态发送键。
+/// 三态发送键:空闲=发送;忙碌且有输入=排队;忙碌且无输入=中断。
 class _SendButton extends StatelessWidget {
   const _SendButton({
     required this.streaming,
     required this.enabled,
     required this.p,
     required this.onTap,
+    this.hasQueuedText = false,
   });
 
   final bool streaming;
   final bool enabled;
   final OxyPalette p;
   final VoidCallback onTap;
+  final bool hasQueuedText;
 
   @override
   Widget build(BuildContext context) {
     final bg = streaming
-        ? OxyColors.brandPressed
+        ? (hasQueuedText ? p.surface2 : OxyColors.brandPressed)
         : (enabled ? OxyColors.brand : p.surface2);
-    final fg = streaming || enabled ? Colors.white : p.textTertiary;
+    final fg = streaming
+        ? (hasQueuedText ? p.brand : Colors.white)
+        : (enabled ? Colors.white : p.textTertiary);
     return InkWell(
       borderRadius: BorderRadius.circular(22),
       onTap: onTap,
@@ -1380,7 +1710,9 @@ class _SendButton extends StatelessWidget {
         decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
         alignment: Alignment.center,
         child: Icon(
-          streaming ? Icons.stop : Icons.arrow_upward,
+          streaming
+              ? (hasQueuedText ? Icons.playlist_add : Icons.stop)
+              : Icons.arrow_upward,
           size: 22,
           color: fg,
         ),

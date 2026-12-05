@@ -149,7 +149,12 @@ class AgentLoop {
               assistant.thinking = (assistant.thinking ?? '') + text;
               yield AgentThinkingDelta(text);
             case ToolCallStart(:final index, :final id, :final name):
-              callsByIndex[index] = _CallAccum(id: id, name: name);
+              // 已有累积器时不覆盖(防同 index 重复 Start 丢参数)。
+              final existing = callsByIndex[index];
+              if (existing == null ||
+                  (existing.id.isEmpty && existing.name.isEmpty)) {
+                callsByIndex[index] = _CallAccum(id: id, name: name);
+              }
             case ToolCallArgsDelta(:final index, :final argsDelta):
               final acc = callsByIndex[index];
               if (acc != null) acc.args.write(argsDelta);

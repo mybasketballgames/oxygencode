@@ -9,6 +9,7 @@ import '../../llm/provider_config.dart';
 import '../chat/chat_controller.dart';
 import '../plugins/plugins_page.dart';
 import '../terminal/terminal_page.dart';
+import '../update/update_page.dart';
 import 'env_page.dart';
 import 'permission_settings_page.dart';
 import 'settings_controller.dart';
@@ -100,6 +101,15 @@ class SettingsPage extends ConsumerWidget {
                     : '已导出到:$path'),
               ));
             },
+          ),
+          _NavTile(
+            icon: Icons.system_update,
+            title: '软件更新',
+            subtitle: '检查新版本、下载并安装(校验 SHA256)',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const UpdatePage()),
+            ),
           ),
           _NavTile(
             icon: Icons.info_outline,

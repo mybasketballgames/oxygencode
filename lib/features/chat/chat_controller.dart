@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -54,6 +55,7 @@ class ChatState {
     this.error,
     this.sessionId,
     this.sessionTitle,
+    this.queuedCount = 0,
   });
 
   /// 会话转录(含工具结果消息)。
@@ -67,6 +69,9 @@ class ChatState {
   final String? sessionId;
   final String? sessionTitle;
 
+  /// 排队待发送的消息数。
+  final int queuedCount;
+
   ChatState copyWith({
     List<ChatMessage>? messages,
     List<ToolRunView>? liveTools,
@@ -75,6 +80,7 @@ class ChatState {
     bool clearError = false,
     String? sessionId,
     String? sessionTitle,
+    int? queuedCount,
   }) =>
       ChatState(
         messages: messages ?? this.messages,
@@ -83,6 +89,7 @@ class ChatState {
         error: clearError ? null : (error ?? this.error),
         sessionId: sessionId ?? this.sessionId,
         sessionTitle: sessionTitle ?? this.sessionTitle,
+        queuedCount: queuedCount ?? this.queuedCount,
       );
 }
 
@@ -93,7 +100,7 @@ const String kBaseSystemPrompt = '你是 OxygenCode,运行在安卓设备上的 
     '任务复杂或步骤多时,先用 TaskCreate 建立任务清单,随执行用 TaskUpdate 更新状态。'
     '回答使用用户的语言;专业、简洁、结构清晰;代码用 Markdown 代码块并标注语言。';
 
-/// "深度思考"档位:0=关 1=低 2=中 3=高。
+/// "深度思考"档位:0=关 1=低 2=中 3=高 4=极致。
 /// 对支持思考的模型生效(如 Anthropic 扩展思考预算;其他厂商由模型自行推理)。
 class ThinkingLevelNotifier extends Notifier<int> {
   @override
@@ -102,19 +109,19 @@ class ThinkingLevelNotifier extends Notifier<int> {
     return 0;
   }
 
-  static const List<int> budgets = [0, 2048, 4096, 8192];
-  static const List<String> labels = ['关', '低', '中', '高'];
+  static const List<int> budgets = [0, 2048, 4096, 8192, 16384];
+  static const List<String> labels = ['关', '低', '中', '高', '极致'];
 
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final v = prefs.getInt('oxy.thinkingLevel');
-      if (v != null && v >= 0 && v <= 3) state = v;
+      if (v != null && v >= 0 && v < labels.length) state = v;
     } catch (_) {}
   }
 
   void set(int level) {
-    if (level < 0 || level > 3) return;
+    if (level < 0 || level >= labels.length) return;
     state = level;
     SharedPreferences.getInstance()
         .then((p) => p.setInt('oxy.thinkingLevel', level));
@@ -124,17 +131,31 @@ class ThinkingLevelNotifier extends Notifier<int> {
 final thinkingLevelProvider =
     NotifierProvider<ThinkingLevelNotifier, int>(ThinkingLevelNotifier.new);
 
-/// 上下文额度(自动 compact 阈值,token):16k / 32k / 64k / 128k。
+/// 上下文额度(自动 compact 阈值,token):按主流模型窗口档位设置。
 class ContextLimitNotifier extends Notifier<int> {
   @override
   int build() {
     Future.microtask(() => _load());
-    return 32000;
+    return 131072;
   }
 
-  static const List<int> options = [16000, 32000, 64000, 128000];
+  /// 128K / 300K / 600K / 960K / 1M。
+  static const List<int> options = [
+    131072, // 128K
+    307200, // 300K
+    614400, // 600K
+    983040, // 960K
+    1048576, // 1M
+  ];
 
-  static String labelOf(int v) => '${v ~/ 1000}K';
+  static String labelOf(int v) => switch (v) {
+        131072 => '128K',
+        307200 => '300K',
+        614400 => '600K',
+        983040 => '960K',
+        1048576 => '1M',
+        _ => '${v ~/ 1000}K',
+      };
 
   Future<void> _load() async {
     try {
@@ -349,6 +370,7 @@ final sessionsListProvider =
 /// 聊天控制器。
 class ChatController extends Notifier<ChatState> {
   StreamSubscription<AgentEvent>? _sub;
+  final List<String> _queue = [];
   SubagentRunnerHolder? _subagentHolder;
 
   @override
@@ -361,10 +383,17 @@ class ChatController extends Notifier<ChatState> {
 
   // ---------- 公开操作 ----------
 
-  /// 发送一条用户消息(或斜杠命令)。
+  /// 发送一条用户消息(或斜杠命令)。忙碌时自动排队,当前轮结束后依次发送。
   Future<void> send(String text) async {
     final content = text.trim();
-    if (content.isEmpty || state.status != ChatStatus.idle) return;
+    if (content.isEmpty) return;
+
+    // 忙碌:入队,等当前轮结束后自动发送(对话排队)。
+    if (state.status != ChatStatus.idle) {
+      _queue.add(content);
+      state = state.copyWith(queuedCount: _queue.length);
+      return;
+    }
 
     if (content.startsWith('/')) {
       await _handleCommand(content);
@@ -441,14 +470,80 @@ class ChatController extends Notifier<ChatState> {
           onError: (Object e) {
             state = state.copyWith(status: ChatStatus.idle, error: '执行中断:$e');
             _saveSession();
+            _endKeepAlive();
+            _dequeue();
           },
           onDone: () {
             if (state.status == ChatStatus.streaming) {
               state = state.copyWith(status: ChatStatus.idle);
               _saveSession();
             }
+            _endKeepAlive();
+            _dequeue();
           },
         );
+
+    // 执行期间启动前台服务保活,防止退到后台被系统冻结打断。
+    _beginKeepAlive();
+  }
+
+  /// 执行期间的前台服务保活。
+  Future<void> _beginKeepAlive() async {
+    try {
+      if (!await FlutterForegroundTask.isRunningService) {
+        await FlutterForegroundTask.startService(
+          notificationTitle: 'OxygenCode 任务执行中',
+          notificationText: '正在执行对话与工具调用,返回桌面不会中断',
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _endKeepAlive() async {
+    try {
+      if (_queue.isNotEmpty) {
+        // 还有排队任务,保持保活直到全部完成。
+        return;
+      }
+      if (await FlutterForegroundTask.isRunningService) {
+        await FlutterForegroundTask.stopService();
+      }
+    } catch (_) {}
+  }
+
+  /// 当前轮结束后发送队列中的下一条消息。
+  void _dequeue() {
+    if (_queue.isEmpty) return;
+    final next = _queue.removeAt(0);
+    state = state.copyWith(queuedCount: _queue.length);
+    Future.microtask(() => send(next));
+  }
+
+  /// 清空排队消息。
+  void clearQueue() {
+    _queue.clear();
+    state = state.copyWith(queuedCount: 0);
+  }
+
+  /// 重试最后一轮:截断末轮响应后,重新发送最后的用户输入。
+  /// 用于连接中断、流失败后的"重连重试"。
+  Future<void> retryLast() async {
+    if (state.status != ChatStatus.idle) return;
+    final msgs = [...state.messages];
+    int? lastUserIdx;
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role == ChatRole.user) {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx == null) return;
+    final text = msgs[lastUserIdx].content;
+    if (text.startsWith('/')) return;
+    msgs.removeRange(lastUserIdx, msgs.length);
+    state = state.copyWith(messages: msgs, clearError: true);
+    _saveSession();
+    await send(text);
   }
 
   /// 中断当前执行。
@@ -458,6 +553,7 @@ class ChatController extends Notifier<ChatState> {
       state = state.copyWith(status: ChatStatus.idle);
       _saveSession();
     }
+    _endKeepAlive();
   }
 
   /// 清空会话(保留会话 ID)。
@@ -490,6 +586,46 @@ class ChatController extends Notifier<ChatState> {
     } catch (e) {
       state = state.copyWith(error: '加载会话失败:$e');
     }
+  }
+
+  /// 撤回最近一轮:移除最后一条用户消息及其后的助手/工具消息,
+  /// 返回被撤回的用户输入(供输入框回填)。
+  String? recallLastTurn() {
+    if (state.status != ChatStatus.idle) return null;
+    final msgs = [...state.messages];
+    int? lastUserIdx;
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role == ChatRole.user) {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx == null) return null;
+    final userText = msgs[lastUserIdx].content;
+    // 撤回命令通知类消息不回填。
+    final isCommand = userText.startsWith('/');
+    msgs.removeRange(lastUserIdx, msgs.length);
+    state = state.copyWith(messages: msgs, clearError: true);
+    _saveSession();
+    return isCommand ? null : userText;
+  }
+
+  /// 删除指定位置的消息。若删除的是带工具调用的助手消息,连带其后工具结果。
+  void deleteMessageAt(int index) {
+    if (state.status != ChatStatus.idle) return;
+    final msgs = [...state.messages];
+    if (index < 0 || index >= msgs.length) return;
+    final m = msgs[index];
+    if (m.role == ChatRole.system) return;
+    msgs.removeAt(index);
+    // 助手消息携带工具调用时,紧跟其后的 tool 结果一并删除。
+    if (m.role == ChatRole.assistant && (m.toolCalls?.isNotEmpty ?? false)) {
+      if (index < msgs.length && msgs[index].role == ChatRole.tool) {
+        msgs.removeAt(index);
+      }
+    }
+    state = state.copyWith(messages: msgs, clearError: true);
+    _saveSession();
   }
 
   /// 导出当前会话为 Markdown,返回导出路径。
@@ -528,6 +664,7 @@ class ChatController extends Notifier<ChatState> {
           status: ChatStatus.idle,
         );
         _saveSession();
+        _endKeepAlive();
         ref.read(sessionsListProvider.notifier).reload();
         // 计划模式下产出计划 → 触发批准对话框。
         if (ref.read(permissionModeProvider) == PermissionMode.plan &&
@@ -542,6 +679,7 @@ class ChatController extends Notifier<ChatState> {
           error: event.message,
         );
         _saveSession();
+        _endKeepAlive();
         ref.read(sessionsListProvider.notifier).reload();
     }
   }

@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'design/theme.dart';
-import 'ui/home/home_page.dart';
+import 'ui/splash/splash_page.dart';
 
 /// 主题模式(跟随系统 / 浅色 / 深色),持久化到本地。
 class ThemeModeNotifier extends Notifier<ThemeMode> {
@@ -48,7 +48,7 @@ class OxygencodeApp extends ConsumerWidget {
       themeMode: mode,
       theme: buildOxyTheme(Brightness.light),
       darkTheme: buildOxyTheme(Brightness.dark),
-      home: const HomePage(),
+      home: const SplashPage(),
     );
   }
 }

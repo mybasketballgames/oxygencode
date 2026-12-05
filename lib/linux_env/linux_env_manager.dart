@@ -348,6 +348,10 @@ class LinuxEnvManager {
     }
   }
 
+  /// 宿主侧工作区路径(与 Workspace.rootPath 一致)。
+  Future<String> hostWorkspacePath() async =>
+      '${await _docsDir()}/workspace';
+
   /// 构建 proot 参数(共享给 Shell 与终端页)。
   Future<List<String>> prootArgs({bool loginShell = false}) async {
     final rootfs = await rootfsPath();
@@ -372,10 +376,14 @@ class LinuxEnvManager {
   }) async {
     final proot = await prootPath();
     final args = await prootArgs();
+    final tmpDir = await _writableTmpDir();
     return Process.start(proot, [...args, ...extraArgs],
         environment: {
           'HOME': '/root',
           'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+          'TMPDIR': tmpDir,
+          'PROOT_TMP_DIR': tmpDir,
+          'PROOT_NO_SECCOMP': '1',
           ...env,
         });
   }
@@ -386,6 +394,7 @@ class LinuxEnvManager {
   }) async {
     final proot = await prootPath();
     final args = await prootArgs(loginShell: true);
+    final tmpDir = await _writableTmpDir();
     return Pty.start(
       proot,
       arguments: [...args, ...extraArgs],
@@ -394,8 +403,20 @@ class LinuxEnvManager {
         'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
         'TERM': 'xterm-256color',
         'LANG': 'C.UTF-8',
+        // proot 稳定性:可写 TMP 与旧内核 seccomp 兼容开关。
+        'TMPDIR': tmpDir,
+        'PROOT_TMP_DIR': tmpDir,
+        'PROOT_NO_SECCOMP': '1',
       },
     );
+  }
+
+  /// 宿主侧可写临时目录(proot 用于自身解包)。
+  Future<String> _writableTmpDir() async {
+    final base = await baseDir();
+    final dir = Directory('$base/tmp');
+    await dir.create(recursive: true);
+    return dir.path;
   }
 }
 
@@ -438,15 +459,29 @@ class LinuxShell implements ShellRunner {
       );
     }
     final manager = LinuxEnvManager.instance;
-    // 命令写入临时脚本,避免多层引号转义问题。
-    final scriptDir = Directory('${await manager.baseDir()}/scripts');
+    // 就绪守卫:proot 与 rootfs 必须真实存在,避免"假就绪"导致神秘报错。
+    final prootFile = File(await manager.prootPath());
+    final rootfsDir = Directory(await manager.rootfsPath());
+    if (!prootFile.existsSync() || !rootfsDir.existsSync()) {
+      return const ShellResult(
+        output: 'Linux 环境文件不完整(proot 或 Ubuntu rootfs 缺失)。'
+            '请到「设置 → Linux 环境」重新安装后重试。',
+        exitCode: -1,
+        timedOut: false,
+      );
+    }
+    // 脚本必须写入工作区:proot 只绑定工作区到 /root/workspace,
+    // 写在应用私有目录的脚本在客户机内不可见(曾导致 can't open script)。
+    final ws = await manager.hostWorkspacePath();
+    final scriptDir = Directory('$ws/.oxygencode/scripts');
     await scriptDir.create(recursive: true);
-    final script = File(
-        '${scriptDir.path}/cmd_${DateTime.now().microsecondsSinceEpoch}.sh');
+    const guestScript =
+        '${LinuxEnvManager.guestWorkspace}/.oxygencode/scripts/tmp_cmd.sh';
+    final script = File('$ws/.oxygencode/scripts/tmp_cmd.sh');
     await script.writeAsString('#!/bin/sh\n$command\n');
     try {
       final proc = await manager.startProotProcess(
-        extraArgs: ['-c', 'sh ${script.path}'],
+        extraArgs: ['-c', 'sh $guestScript'],
       );
       final outBuf = <int>[];
       final errBuf = <int>[];
