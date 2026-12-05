@@ -15,12 +15,11 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.oxygencode.oxygencode"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
+        // OxygenCode:proot/bootstrap 二进制执行要求 targetSdk<=28(Termux 生态惯例);
+        // minSdk 26 = Android 8.0(需求文档 D7/D2)。
+        minSdk = 26
+        targetSdk = 28
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }

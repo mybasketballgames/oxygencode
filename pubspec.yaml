@@ -43,6 +43,8 @@ dependencies:
   gpt_markdown: ^1.4.0
   path: ^1.9.1
   archive: ^4.7.1
+  flutter_pty: ^0.4.2
+  xterm: ^4.0.0
 
 dev_dependencies:
   flutter_test:

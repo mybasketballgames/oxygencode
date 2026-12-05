@@ -5,9 +5,11 @@ import '../../design/tokens.dart';
 import '../../llm/llm_gateway.dart';
 import '../../llm/provider_catalog.dart';
 import '../../llm/provider_config.dart';
+import '../terminal/terminal_page.dart';
+import 'env_page.dart';
 import 'settings_controller.dart';
 
-/// 设置页:模型供应商配置管理(M1)。
+/// 设置页:Linux 环境 / 终端 / 模型供应商配置管理。
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
@@ -17,7 +19,7 @@ class SettingsPage extends ConsumerWidget {
     final activeId = ref.watch(activeConfigIdProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('模型供应商')),
+      appBar: AppBar(title: const Text('设置')),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: OxyColors.brand,
         foregroundColor: Colors.white,
@@ -25,19 +27,38 @@ class SettingsPage extends ConsumerWidget {
         label: const Text('添加供应商'),
         onPressed: () => _pickTemplate(context, ref),
       ),
-      body: configs.isEmpty
-          ? const _EmptyState()
-          : ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-              itemCount: configs.length,
-              itemBuilder: (context, i) {
-                final c = configs[i];
-                return _ConfigCard(
-                  config: c,
-                  isActive: c.id == activeId,
-                );
-              },
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        children: [
+          _SectionTitle('环境'),
+          _NavTile(
+            icon: Icons.cloud_download_outlined,
+            title: 'Linux 环境 (Ubuntu)',
+            subtitle: 'proot 安装、运行时管理(Node/Python/Rust/Go/JDK)',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const LinuxEnvPage()),
             ),
+          ),
+          _NavTile(
+            icon: Icons.terminal,
+            title: '终端',
+            subtitle: '全屏 Ubuntu 终端',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const TerminalPage()),
+            ),
+          ),
+          const SizedBox(height: 8),
+          _SectionTitle('模型供应商'),
+          if (configs.isEmpty)
+            const _EmptyState()
+          else ...[
+            for (final c in configs)
+              _ConfigCard(config: c, isActive: c.id == activeId),
+          ],
+        ],
+      ),
     );
   }
 
@@ -149,6 +170,67 @@ Future<void> showProviderEditor(
     } else {
       await ref.read(providerConfigListProvider.notifier).update(updated);
     }
+  }
+}
+
+/// 分区标题。
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = OxyPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 12, color: p.textTertiary),
+      ),
+    );
+  }
+}
+
+/// 通用导航项。
+class _NavTile extends StatelessWidget {
+  const _NavTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = OxyPalette.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: p.surface1,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.divider),
+      ),
+      child: ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        leading: Icon(icon, color: OxyColors.brand),
+        title: Text(title,
+            style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: p.textPrimary)),
+        subtitle: Text(subtitle,
+            style: TextStyle(fontSize: 11, color: p.textTertiary)),
+        trailing:
+            Icon(Icons.chevron_right, size: 18, color: p.textTertiary),
+        onTap: onTap,
+      ),
+    );
   }
 }
 

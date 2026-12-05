@@ -16,6 +16,7 @@ import '../../agent/tools/task_tools.dart';
 import '../../agent/tools/tool.dart';
 import '../../agent/tools/web_tools.dart';
 import '../../agent/workspace.dart';
+import '../../linux_env/linux_env_manager.dart';
 import '../../llm/llm_gateway.dart';
 import '../../llm/provider_catalog.dart';
 import '../../llm/protocol.dart';
@@ -139,8 +140,12 @@ final pendingApprovalProvider =
 /// 全局工具注册表(插件/动态工具会向其注册)。
 final toolRegistryProvider = Provider<ToolRegistry>((ref) => ToolRegistry());
 
-/// Shell 执行器(M3 由 Linux 环境实现替换;当前不可用兜底)。
-final shellRunnerProvider = Provider<ShellRunner>((ref) => UnavailableShell());
+/// Shell 执行器:Linux 环境就绪时走 proot Ubuntu,否则不可用兜底。
+final shellRunnerProvider = Provider<ShellRunner>((ref) {
+  final env = ref.watch(linuxEnvProvider);
+  if (env.ready) return LinuxShell();
+  return UnavailableShell();
+});
 
 /// 应用文档目录(平台通道不可用时回退,测试环境安全)。
 Future<String> documentsBaseDir() async {
