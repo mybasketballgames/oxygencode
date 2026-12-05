@@ -29,7 +29,13 @@ class ToolRegistry {
           ...?extraTools,
         ];
 
+  /// 从给定工具集合构建(子智能体的白名单注册表)。
+  ToolRegistry.fromTools(List<Tool> tools) : _tools = [...tools];
+
   final List<Tool> _tools;
+
+  /// MCP 工具是否已注册(每会话一次)。
+  bool mcpLoaded = false;
 
   /// 全部工具(只读视图)。
   List<Tool> get tools => List.unmodifiable(_tools);

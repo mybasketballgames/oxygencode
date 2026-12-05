@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 
 import '../llm/protocol.dart';
+import 'hooks.dart';
 import 'permissions.dart';
 import 'tool_registry.dart';
 import 'tools/tool.dart';
@@ -85,6 +86,7 @@ class AgentLoop {
     this.readOnlyOnly = false,
     this.maxTokens = 8192,
     this.thinkingBudget,
+    this.hooks,
   });
 
   final StreamFn streamFn;
@@ -99,6 +101,9 @@ class AgentLoop {
   final bool readOnlyOnly;
   final int maxTokens;
   final int? thinkingBudget;
+
+  /// Hooks(PreToolUse/PostToolUse 规则)。
+  final HookManager? hooks;
 
   /// 执行一轮完整任务。
   ///
@@ -218,6 +223,20 @@ class AgentLoop {
           continue;
         }
 
+        // PreToolUse Hook 拦截。
+        final verdict = hooks?.preToolCheck(call.name, summary) ??
+            const HookVerdict(blocked: false);
+        if (verdict.blocked) {
+          results.add(ToolResultPayload(
+            toolCallId: call.id,
+            toolName: call.name,
+            content: verdict.message,
+            isError: true,
+          ));
+          yield AgentToolDenied(tool: call.name);
+          continue;
+        }
+
         final decision = await permissionManager.check(
           toolName: call.name,
           toolReadOnly: tool.readOnly,
@@ -248,6 +267,7 @@ class AgentLoop {
           content: result.output,
           isError: result.isError,
         ));
+        hooks?.postToolEvent(call.name, summary, !result.isError);
         yield AgentToolFinished(
           tool: call.name,
           ok: !result.isError,

@@ -9,8 +9,11 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../agent/agent_loop.dart';
 import '../../agent/context.dart';
+import '../../agent/hooks.dart';
 import '../../agent/memory.dart';
+import '../../agent/mcp/mcp_client.dart';
 import '../../agent/permissions.dart';
+import '../../agent/subagent.dart';
 import '../../agent/tool_registry.dart';
 import '../../agent/tools/task_tools.dart';
 import '../../agent/tools/tool.dart';
@@ -19,6 +22,7 @@ import '../../agent/workspace.dart';
 import '../../linux_env/linux_env_manager.dart';
 import '../../llm/llm_gateway.dart';
 import '../../llm/provider_catalog.dart';
+import '../../llm/provider_config.dart';
 import '../../llm/protocol.dart';
 import '../settings/settings_controller.dart';
 import '../sessions/session_store.dart';
@@ -137,8 +141,21 @@ final pendingApprovalProvider =
     NotifierProvider<PendingApprovalNotifier, PendingApproval?>(
         PendingApprovalNotifier.new);
 
-/// 全局工具注册表(插件/动态工具会向其注册)。
-final toolRegistryProvider = Provider<ToolRegistry>((ref) => ToolRegistry());
+/// 全局工具注册表(含 Task 子代理派发;插件/动态/MCP 工具向其注册)。
+final toolRegistryProvider = Provider<ToolRegistry>((ref) {
+  return ToolRegistry(extraTools: [TaskTool()]);
+});
+
+/// 计划批准流:计划完成后置非空,UI 弹批准对话框。
+class PlanApprovalNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void set(String? value) => state = value;
+}
+
+final planApprovalProvider =
+    NotifierProvider<PlanApprovalNotifier, String?>(PlanApprovalNotifier.new);
 
 /// Shell 执行器:Linux 环境就绪时走 proot Ubuntu,否则不可用兜底。
 final shellRunnerProvider = Provider<ShellRunner>((ref) {
@@ -196,6 +213,7 @@ final sessionsListProvider =
 class ChatController extends Notifier<ChatState> {
   StreamSubscription<AgentEvent>? _sub;
   final ContextManager _context = ContextManager();
+  SubagentRunnerHolder? _subagentHolder;
 
   @override
   ChatState build() {
@@ -225,6 +243,8 @@ class ChatController extends Notifier<ChatState> {
 
     final registry = ref.read(toolRegistryProvider);
     final services = await _buildServices();
+    _wireSubagentRunner(config, services);
+    await _ensureMcpTools(registry, services.workspace.rootPath);
     final memory = MemoryManager(services.workspace.rootPath);
     final history = _cleanHistory(state.messages);
     final planMode = ref.read(permissionModeProvider) == PermissionMode.plan;
@@ -250,19 +270,21 @@ class ChatController extends Notifier<ChatState> {
     );
 
     final pm = PermissionManager(mode: ref.read(permissionModeProvider));
+    final hooks = await HookManager.load(services.workspace.rootPath);
     final loop = AgentLoop(
       streamFn: LlmGateway(config: config).stream,
       model: config.model,
       registry: registry,
       services: services,
       permissionManager: pm,
-      systemPrompt: _buildSystemPrompt(services, memory),
+      systemPrompt: await _buildSystemPromptAsync(services, memory),
       readOnlyOnly: planMode,
       thinkingBudget:
           ref.read(deepThinkProvider) &&
                   config.protocol == ProviderProtocol.anthropic
               ? 4096
               : null,
+      hooks: hooks,
     )..asker = _askPermission;
 
     _sub?.cancel();
@@ -359,6 +381,11 @@ class ChatController extends Notifier<ChatState> {
         );
         _saveSession();
         ref.read(sessionsListProvider.notifier).reload();
+        // 计划模式下产出计划 → 触发批准对话框。
+        if (ref.read(permissionModeProvider) == PermissionMode.plan &&
+            event.text.isNotEmpty) {
+          ref.read(planApprovalProvider.notifier).set(event.text);
+        }
       case AgentFailed():
         state = state.copyWith(
           messages: event.messages,
@@ -394,6 +421,78 @@ class ChatController extends Notifier<ChatState> {
       msgs.add(m);
     }
     state = state.copyWith(messages: msgs);
+  }
+
+  // ---------- 子代理 / MCP / Skills ----------
+
+  /// 注入子代理执行器(每次发送时刷新,保证使用当前网关)。
+  void _wireSubagentRunner(ProviderConfig config, AgentServices services) {
+    _subagentHolder ??= SubagentRunnerHolder.instance;
+    SubagentRunnerHolder.instance.set(_runSubagent(config, services));
+  }
+
+  Future<TaskOutcome> Function(String, String) _runSubagent(
+    ProviderConfig config,
+    AgentServices services,
+  ) {
+    return (String type, String prompt) async {
+      try {
+        final defs =
+            await loadSubagents(services.workspace.rootPath);
+        final def = defs.where((d) => d.name == type).firstOrNull;
+        if (def == null) {
+          return TaskOutcome(
+            text: '未找到子代理类型 [$type]。可用: ${defs.map((d) => d.name).join("、")}',
+            ok: false,
+          );
+        }
+        // 白名单注册表(排除 Task 本身,避免子代理嵌套派发)。
+        final base = ref.read(toolRegistryProvider);
+        final chosen = base.tools
+            .where((t) => t.name != 'Task')
+            .where((t) => def.tools == null || def.tools!.contains(t.name))
+            .toList();
+        final subRegistry = ToolRegistry.fromTools(chosen);
+        final subLoop = AgentLoop(
+          streamFn: LlmGateway(config: config).stream,
+          model: config.model,
+          registry: subRegistry,
+          services: services,
+          permissionManager: PermissionManager(
+            mode: def.readOnly ? PermissionMode.plan : PermissionMode.bypassPermissions,
+          ),
+          systemPrompt: '${def.prompt}\n\n${await _envSection(services)}',
+          readOnlyOnly: def.readOnly,
+          maxTurns: def.maxTurns,
+        )..asker = _askPermission;
+
+        final buf = StringBuffer();
+        await for (final ev in subLoop.run([], prompt)) {
+          switch (ev) {
+            case AgentCompleted():
+              buf.write(ev.text);
+            case AgentFailed():
+              return TaskOutcome(text: ev.message, ok: false);
+            default:
+              break;
+          }
+        }
+        return TaskOutcome(
+          text: buf.isEmpty ? '(子代理未返回文本)' : buf.toString(),
+        );
+      } catch (e) {
+        return TaskOutcome(text: '子代理执行异常:$e', ok: false);
+      }
+    };
+  }
+
+  /// 每会话一次性注册 MCP 工具。
+  Future<void> _ensureMcpTools(ToolRegistry registry, String root) async {
+    if (registry.mcpLoaded) return;
+    registry.mcpLoaded = true;
+    try {
+      await registerMcpTools(registry, root);
+    } catch (_) {}
   }
 
   // ---------- 权限审批桥 ----------
@@ -559,22 +658,77 @@ class ChatController extends Notifier<ChatState> {
     );
   }
 
-  String _buildSystemPrompt(AgentServices services, MemoryManager memory) {
+  Future<String> _buildSystemPromptAsync(
+      AgentServices services, MemoryManager memory) async {
     final buf = StringBuffer(kBaseSystemPrompt);
-    buf.writeln();
-    buf.writeln();
-    buf.writeln('## 运行环境');
-    buf.writeln('- 工作区目录:${services.workspace.rootPath}');
-    buf.writeln(
-        '- 平台:Android(文件工具被限制在工作区内;Bash 依赖内置 Linux 环境)');
-    buf.writeln('- 当前时间:${DateTime.now().toIso8601String()}');
+    buf.writeln(await _envSection(services));
     final oxy = memory.load();
     if (oxy != null) {
       buf.writeln();
       buf.writeln('## 工作区记忆(OXYGEN.md)');
       buf.writeln(oxy);
     }
+    final skills = await _skillsSection(services.workspace.rootPath);
+    if (skills != null) {
+      buf.writeln();
+      buf.writeln('## 可用技能(Skills)');
+      buf.writeln(skills);
+    }
     return buf.toString();
+  }
+
+  Future<String> _envSection(AgentServices services) async {
+    final buf = StringBuffer();
+    buf.writeln('## 运行环境');
+    buf.writeln('- 工作区目录:${services.workspace.rootPath}');
+    buf.writeln(
+        '- 平台:Android(文件工具被限制在工作区内;Bash 运行于内置 Ubuntu 环境)');
+    buf.writeln('- 当前时间:${DateTime.now().toIso8601String()}');
+    return buf.toString();
+  }
+
+  /// 扫描 .oxygencode/skills/*/SKILL.md 列出技能清单。
+  Future<String?> _skillsSection(String root) async {
+    try {
+      final dir = Directory('$root/.oxygencode/skills');
+      if (!dir.existsSync()) return null;
+      final lines = <String>[];
+      for (final d in dir.listSync().whereType<Directory>()) {
+        final f = File('${d.path}/SKILL.md');
+        if (!f.existsSync()) continue;
+        final content = f.readAsStringSync();
+        // 提取 frontmatter 的 name/description。
+        String? name;
+        String? desc;
+        if (content.startsWith('---')) {
+          final end = content.indexOf('\n---', 3);
+          if (end > 0) {
+            final fm = content.substring(3, end);
+            for (final line in fm.split('\n')) {
+              final idx = line.indexOf(':');
+              if (idx < 0) continue;
+              final key = line.substring(0, idx).trim().toLowerCase();
+              final value = line.substring(idx + 1).trim();
+              if (key == 'name') name = value;
+              if (key == 'description') desc = value;
+            }
+          }
+        }
+        name ??= d.path.split('/').last;
+        final firstText = content
+            .replaceAll(RegExp(r'^---[\s\S]*?---'), '')
+            .trim()
+            .split('\n')
+            .first;
+        lines.add('- $name:${desc?.isNotEmpty == true ? desc : firstText}'
+            '(详情读取 ${f.path})');
+      }
+      return lines.isEmpty
+          ? null
+          : '${lines.join('\n')}\n需要某项技能的详细步骤时,用 Read 读取对应 SKILL.md。';
+    } catch (_) {
+      return null;
+    }
   }
 
   String _titleFrom(String text) {

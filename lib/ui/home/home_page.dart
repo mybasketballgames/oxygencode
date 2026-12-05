@@ -57,6 +57,13 @@ class _HomePageState extends ConsumerState<HomePage> {
       }
     });
 
+    // 计划批准对话框监听。
+    ref.listen<String?>(planApprovalProvider, (prev, next) {
+      if (next != null && prev == null) {
+        _showPlanApprovalDialog(next);
+      }
+    });
+
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -177,6 +184,63 @@ class _HomePageState extends ConsumerState<HomePage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showPlanApprovalDialog(String planText) {
+    final p = OxyPalette.of(context);
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: p.canvas,
+        surfaceTintColor: Colors.transparent,
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(Icons.article_outlined, size: 20, color: OxyColors.brand),
+            const SizedBox(width: 8),
+            Text('计划已产出,是否执行?',
+                style: TextStyle(fontSize: 16, color: p.textPrimary)),
+          ],
+        ),
+        content: Container(
+          width: double.maxFinite,
+          height: 280,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: p.surface1,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: SingleChildScrollView(
+            child: DefaultTextStyle.merge(
+              style: TextStyle(fontSize: 13, height: 1.5, color: p.textPrimary),
+              child: GptMarkdown(planText),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              ref.read(planApprovalProvider.notifier).set(null);
+              Navigator.pop(dialogContext);
+            },
+            child: const Text('继续规划'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: OxyColors.brand),
+            onPressed: () {
+              ref.read(planApprovalProvider.notifier).set(null);
+              ref.read(permissionModeProvider.notifier).set(PermissionMode.defaultMode);
+              Navigator.pop(dialogContext);
+              ref
+                  .read(chatControllerProvider.notifier)
+                  .send('计划已获批准,请按计划开始执行;完成后汇报结果。');
+            },
+            child: const Text('执行计划'),
+          ),
+        ],
       ),
     );
   }
