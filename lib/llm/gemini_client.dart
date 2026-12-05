@@ -28,19 +28,69 @@ class GeminiClient {
   String endpointFor(String model) =>
       '$apiBase/v1beta/models/$model:streamGenerateContent?alt=sse';
 
+  /// 统一消息 → Gemini contents(含 functionCall / functionResponse)。
+  List<Map<String, dynamic>> _toApiContents(LlmRequest req) {
+    final contents = <Map<String, dynamic>>[];
+    for (final m in req.messages) {
+      if (m.role == ChatRole.system) continue;
+      if (m.role == ChatRole.tool) {
+        contents.add({
+          'role': 'function',
+          'parts': [
+            for (final r in m.toolResults ?? const <ToolResultPayload>[])
+              {
+                'functionResponse': {
+                  'name': r.toolName,
+                  'response': {
+                    'result': r.content,
+                    'isError': r.isError,
+                  },
+                },
+              },
+          ],
+        });
+        continue;
+      }
+      if (m.role == ChatRole.assistant &&
+          (m.toolCalls?.isNotEmpty ?? false)) {
+        contents.add({
+          'role': 'model',
+          'parts': [
+            if (m.content.isNotEmpty) {'text': m.content},
+            for (final tc in m.toolCalls!)
+              {
+                'functionCall': {
+                  'name': tc.name,
+                  'args': _tryParseArgs(tc.argumentsJson),
+                },
+              },
+          ],
+        });
+        continue;
+      }
+      contents.add({
+        'role': m.role == ChatRole.user ? 'user' : 'model',
+        'parts': [
+          {'text': m.content},
+        ],
+      });
+    }
+    return contents;
+  }
+
+  static Map<String, dynamic> _tryParseArgs(String source) {
+    try {
+      if (source.trim().isEmpty) return <String, dynamic>{};
+      final v = jsonDecode(source);
+      return v is Map<String, dynamic> ? v : <String, dynamic>{};
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
   /// 发起流式请求,产出统一事件流。
   Stream<LlmEvent> stream(LlmRequest req) async* {
     final body = <String, dynamic>{
-      'contents': [
-        for (final m in req.messages)
-          if (m.role != ChatRole.system)
-            {
-              'role': m.role == ChatRole.user ? 'user' : 'model',
-              'parts': [
-                {'text': m.content},
-              ],
-            },
-      ],
+      'contents': _toApiContents(req),
       if (req.system != null && req.system!.isNotEmpty)
         'systemInstruction': {
           'parts': [
@@ -51,6 +101,19 @@ class GeminiClient {
         'maxOutputTokens': req.maxTokens,
         'temperature': req.temperature,
       },
+      if (req.tools.isNotEmpty)
+        'tools': [
+          {
+            'functionDeclarations': [
+              for (final t in req.tools)
+                {
+                  'name': t.name,
+                  'description': t.description,
+                  'parameters': t.parameters,
+                },
+            ],
+          },
+        ],
     };
 
     Response<ResponseBody> resp;
@@ -95,6 +158,8 @@ class GeminiClient {
 
 /// Gemini 流数据解析器(纯逻辑,可单测)。
 class GeminiStreamParser {
+  int _callSeq = 0;
+
   /// 把一条 `data:` JSON 帧映射为零或多个统一事件。
   List<LlmEvent> parse(Map<String, dynamic> json) {
     final events = <LlmEvent>[];
@@ -110,6 +175,20 @@ class GeminiStreamParser {
         if (parts is List) {
           for (final raw in parts.whereType<Map>()) {
             final part = Map<String, dynamic>.from(raw);
+            final call = part['functionCall'];
+            if (call is Map) {
+              // Gemini 不返回调用 id,以序号生成。
+              final id = 'gc_${_callSeq++}';
+              final name = call['name'] as String? ?? '';
+              final args = call['args'];
+              final argsJson =
+                  args is Map ? jsonEncode(args) : '{}';
+              events.add(ToolCallStart(index: _callSeq, id: id, name: name));
+              if (argsJson != '{}') {
+                events.add(ToolCallArgsDelta(index: _callSeq, argsDelta: argsJson));
+              }
+              continue;
+            }
             final text = part['text'] as String? ?? '';
             if (text.isEmpty) continue;
             if (part['thought'] == true) {

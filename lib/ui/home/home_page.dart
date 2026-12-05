@@ -2,15 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
+import '../../agent/permissions.dart';
 import '../../design/tokens.dart';
 import '../../llm/protocol.dart';
 import '../../features/chat/chat_controller.dart';
 import '../../features/settings/settings_controller.dart';
 import '../../features/settings/settings_page.dart';
 
-/// 应用主页:DeepSeek 风格的会话界面。
-///
-/// 无供应商配置时显示引导;配置就绪后进入消息流 + 输入条的标准布局。
+/// 应用主页:DeepSeek 风格的智能体会话界面。
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
 
@@ -20,6 +19,7 @@ class HomePage extends ConsumerStatefulWidget {
 
 class _HomePageState extends ConsumerState<HomePage> {
   final ScrollController _scrollController = ScrollController();
+  int _lastMsgCount = -1;
 
   @override
   void dispose() {
@@ -27,15 +27,20 @@ class _HomePageState extends ConsumerState<HomePage> {
     super.dispose();
   }
 
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollController.hasClients) return;
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOutCubic,
-      );
-    });
+  void _maybeScroll() {
+    final chat = ref.read(chatControllerProvider);
+    final count = chat.messages.length + chat.liveTools.length;
+    if (chat.status == ChatStatus.streaming || count != _lastMsgCount) {
+      _lastMsgCount = count;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_scrollController.hasClients) return;
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+        );
+      });
+    }
   }
 
   @override
@@ -43,24 +48,29 @@ class _HomePageState extends ConsumerState<HomePage> {
     final p = OxyPalette.of(context);
     final chat = ref.watch(chatControllerProvider);
     final config = ref.watch(activeConfigProvider);
+    _maybeScroll();
 
-    if (chat.status == ChatStatus.streaming) {
-      _scrollToBottom();
-    }
+    // 权限审批卡监听。
+    ref.listen<PendingApproval?>(pendingApprovalProvider, (prev, next) {
+      if (next != null && prev == null) {
+        _showApprovalDialog(next);
+      }
+    });
 
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.menu),
           tooltip: '会话列表',
-          onPressed: () => _showSessionsSheet(context),
+          onPressed: () => _showSessionsDrawer(context),
         ),
         title: const Text('oxygencode'),
         actions: [
           IconButton(
             icon: const Icon(Icons.add_comment_outlined),
             tooltip: '新对话',
-            onPressed: () => ref.read(chatControllerProvider.notifier).clear(),
+            onPressed: () =>
+                ref.read(chatControllerProvider.notifier).newSession(),
           ),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
@@ -77,11 +87,13 @@ class _HomePageState extends ConsumerState<HomePage> {
           : Column(
               children: [
                 Expanded(
-                  child: chat.messages.isEmpty
+                  child: chat.messages.isEmpty && chat.liveTools.isEmpty
                       ? _EmptyGreeting(p: p)
                       : _MessageList(
                           messages: chat.messages,
+                          liveTools: chat.liveTools,
                           streaming: chat.status == ChatStatus.streaming,
+                          compacting: chat.status == ChatStatus.compacting,
                           error: chat.error,
                           scrollController: _scrollController,
                         ),
@@ -98,32 +110,171 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
   }
 
-  void _showSessionsSheet(BuildContext context) {
+  void _showApprovalDialog(PendingApproval approval) {
     final p = OxyPalette.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: p.canvas,
+          surfaceTintColor: Colors.transparent,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              Icon(Icons.shield_outlined, size: 20, color: OxyColors.warning),
+              const SizedBox(width: 8),
+              Text('需要授权:${approval.tool}',
+                  style: TextStyle(fontSize: 16, color: p.textPrimary)),
+            ],
+          ),
+          content: Container(
+            width: double.maxFinite,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: p.surface1,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              approval.summary,
+              style: TextStyle(
+                fontSize: 13,
+                fontFamily: 'monospace',
+                color: p.textPrimary,
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                if (!approval.completer.isCompleted) {
+                  approval.completer
+                      .complete(const PermissionDecision(allowed: false));
+                }
+              },
+              child: const Text('拒绝'),
+            ),
+            TextButton(
+              onPressed: () {
+                if (!approval.completer.isCompleted) {
+                  approval.completer.complete(const PermissionDecision(
+                      allowed: true, remember: true));
+                }
+              },
+              child: const Text('本次会话允许'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: OxyColors.brand),
+              onPressed: () {
+                if (!approval.completer.isCompleted) {
+                  approval.completer
+                      .complete(const PermissionDecision(allowed: true));
+                }
+              },
+              child: const Text('允许'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showSessionsDrawer(BuildContext context) {
+    final p = OxyPalette.of(context);
+    final sessions = ref.watch(sessionsListProvider);
     showModalBottomSheet<void>(
       context: context,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(sheetContext).size.height * 0.62,
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.history, size: 36, color: p.textTertiary),
-              const SizedBox(height: 12),
-              Text(
-                '会话列表(M2 提供)',
-                style: TextStyle(fontSize: 14, color: p.textSecondary),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    Text('会话列表',
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: p.textPrimary)),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        ref
+                            .read(chatControllerProvider.notifier)
+                            .newSession();
+                      },
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('新对话'),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                '会话持久化与多会话管理将在 Agent 内核里程碑上线',
-                style: TextStyle(fontSize: 12, color: p.textTertiary),
+              Expanded(
+                child: sessions.isEmpty
+                    ? Center(
+                        child: Text('暂无历史会话',
+                            style: TextStyle(
+                                fontSize: 13, color: p.textTertiary)),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        itemCount: sessions.length,
+                        itemBuilder: (context, i) {
+                          final s = sessions[i];
+                          return ListTile(
+                            dense: true,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                            leading: Icon(Icons.chat_bubble_outline,
+                                size: 18, color: p.textTertiary),
+                            title: Text(
+                              s.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 14, color: p.textPrimary),
+                            ),
+                            subtitle: Text(
+                              '${s.messageCount} 条消息 · ${_fmtTime(s.updatedAt)}',
+                              style: TextStyle(
+                                  fontSize: 11, color: p.textTertiary),
+                            ),
+                            trailing: IconButton(
+                              icon: Icon(Icons.delete_outline,
+                                  size: 18, color: p.textTertiary),
+                              onPressed: () => ref
+                                  .read(sessionsListProvider.notifier)
+                                  .remove(s.id),
+                            ),
+                            onTap: () {
+                              Navigator.pop(sheetContext);
+                              ref
+                                  .read(chatControllerProvider.notifier)
+                                  .loadSession(s.id);
+                            },
+                          );
+                        },
+                      ),
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  static String _fmtTime(DateTime t) {
+    final now = DateTime.now();
+    if (t.year == now.year && t.month == now.month && t.day == now.day) {
+      return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    }
+    return '${t.month}/${t.day}';
   }
 }
 
@@ -171,7 +322,8 @@ class _NoConfigView extends StatelessWidget {
             Text(
               '开始前请添加一个模型供应商\n内置 28+ 国内外模板,API Key 本地加密存储',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, height: 1.6, color: p.textSecondary),
+              style:
+                  TextStyle(fontSize: 13, height: 1.6, color: p.textSecondary),
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
@@ -190,7 +342,7 @@ class _NoConfigView extends StatelessWidget {
   }
 }
 
-/// 无消息时的空态问候。
+/// 空态问候。
 class _EmptyGreeting extends StatelessWidget {
   const _EmptyGreeting({required this.p});
 
@@ -212,8 +364,9 @@ class _EmptyGreeting extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'AI 编程助手 · 代码 · 项目 · 自动化',
-            style: TextStyle(fontSize: 13, color: p.textTertiary),
+            'AI 编程助手 · 文件 · 命令 · 自动化\n输入 /help 查看命令',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, height: 1.6, color: p.textTertiary),
           ),
         ],
       ),
@@ -225,48 +378,83 @@ class _EmptyGreeting extends StatelessWidget {
 class _MessageList extends StatelessWidget {
   const _MessageList({
     required this.messages,
+    required this.liveTools,
     required this.streaming,
+    required this.compacting,
     required this.error,
     required this.scrollController,
   });
 
   final List<ChatMessage> messages;
+  final List<ToolRunView> liveTools;
   final bool streaming;
+  final bool compacting;
   final String? error;
   final ScrollController scrollController;
 
   @override
   Widget build(BuildContext context) {
     final p = OxyPalette.of(context);
+    final compactRow = compacting ? 1 : 0;
+    final errorRow = error == null ? 0 : 1;
+    final totalExtra = liveTools.length + compactRow + errorRow;
     return ListView.builder(
       controller: scrollController,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      itemCount: messages.length + (error == null ? 0 : 1),
+      itemCount: messages.length + totalExtra,
       itemBuilder: (context, i) {
         if (i >= messages.length) {
+          final j = i - messages.length;
+          if (j < liveTools.length) {
+            final live = liveTools[j];
+            return _ToolRunRow(
+              tool: live.tool,
+              summary: live.summary,
+              ok: live.ok,
+              p: p,
+            );
+          }
+          final k = j - liveTools.length;
+          if (compacting && k == 0) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: p.brand),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('正在压缩上下文…',
+                      style:
+                          TextStyle(fontSize: 13, color: p.textTertiary)),
+                ],
+              ),
+            );
+          }
+          // 错误行。
           return Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              error!,
-              style: TextStyle(fontSize: 12, color: p.danger),
-            ),
+            child: Text(error ?? '',
+                style: TextStyle(fontSize: 12, color: p.danger)),
           );
         }
         final m = messages[i];
         if (m.role == ChatRole.user) {
           return _UserBubble(text: m.content, p: p);
         }
-        return _AssistantMessage(
-          message: m,
-          isStreaming: streaming && i == messages.length - 1,
-          p: p,
-        );
+        if (m.role == ChatRole.tool) {
+          return _ToolResultsBlock(results: m.toolResults ?? const [], p: p);
+        }
+        return _AssistantMessage(message: m, p: p);
       },
     );
   }
 }
 
-/// 用户气泡:右对齐、淡蓝底、非对称圆角。
+/// 用户气泡。
 class _UserBubble extends StatelessWidget {
   const _UserBubble({required this.text, required this.p});
 
@@ -301,16 +489,11 @@ class _UserBubble extends StatelessWidget {
   }
 }
 
-/// 助手消息:思考面板(可折叠)+ Markdown 正文。
+/// 助手消息:思考面板 + Markdown 正文。
 class _AssistantMessage extends StatefulWidget {
-  const _AssistantMessage({
-    required this.message,
-    required this.isStreaming,
-    required this.p,
-  });
+  const _AssistantMessage({required this.message, required this.p});
 
   final ChatMessage message;
-  final bool isStreaming;
   final OxyPalette p;
 
   @override
@@ -325,43 +508,24 @@ class _AssistantMessageState extends State<_AssistantMessage> {
     final m = widget.message;
     final p = widget.p;
     final thinking = m.thinking;
-    final showThinkingRow = thinking != null && thinking.isNotEmpty;
-    final emptyContent =
-        m.content.isEmpty && (thinking == null || thinking.isEmpty);
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (showThinkingRow) _ThinkingPanel(
-            text: thinking,
-            expanded: _thinkingExpanded,
-            streaming: widget.isStreaming && m.content.isEmpty,
-            p: p,
-            onToggle: () =>
-                setState(() => _thinkingExpanded = !_thinkingExpanded),
-          )
-          else if (widget.isStreaming && emptyContent)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: p.brand),
-                  ),
-                  const SizedBox(width: 8),
-                  Text('思考中…',
-                      style: TextStyle(fontSize: 13, color: p.textTertiary)),
-                ],
-              ),
+          if (thinking != null && thinking.isNotEmpty)
+            _ThinkingPanel(
+              text: thinking,
+              expanded: _thinkingExpanded,
+              p: p,
+              onToggle: () =>
+                  setState(() => _thinkingExpanded = !_thinkingExpanded),
             ),
           if (m.content.isNotEmpty)
             DefaultTextStyle.merge(
-              style: TextStyle(fontSize: 15, height: 1.5, color: p.textPrimary),
+              style:
+                  TextStyle(fontSize: 15, height: 1.5, color: p.textPrimary),
               child: GptMarkdown(m.content),
             ),
         ],
@@ -370,25 +534,22 @@ class _AssistantMessageState extends State<_AssistantMessage> {
   }
 }
 
-/// 思考面板:凹陷底色 + 左侧品牌蓝竖条,标题"已深度思考"。
+/// 思考面板。
 class _ThinkingPanel extends StatelessWidget {
   const _ThinkingPanel({
     required this.text,
     required this.expanded,
-    required this.streaming,
     required this.p,
     required this.onToggle,
   });
 
   final String text;
   final bool expanded;
-  final bool streaming;
   final OxyPalette p;
   final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
-    final title = streaming ? '正在深度思考…' : '已深度思考';
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
@@ -406,16 +567,11 @@ class _ThinkingPanel extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(
-                    Icons.psychology_outlined,
-                    size: 14,
-                    color: p.textTertiary,
-                  ),
+                  Icon(Icons.psychology_outlined,
+                      size: 14, color: p.textTertiary),
                   const SizedBox(width: 6),
-                  Text(
-                    title,
-                    style: TextStyle(fontSize: 12, color: p.textTertiary),
-                  ),
+                  Text('已深度思考',
+                      style: TextStyle(fontSize: 12, color: p.textTertiary)),
                   const Spacer(),
                   Icon(
                     expanded
@@ -446,6 +602,120 @@ class _ThinkingPanel extends StatelessWidget {
   }
 }
 
+/// 实时工具运行行。
+class _ToolRunRow extends StatelessWidget {
+  const _ToolRunRow({
+    required this.tool,
+    required this.summary,
+    required this.ok,
+    required this.p,
+  });
+
+  final String tool;
+  final String summary;
+  final bool? ok;
+  final OxyPalette p;
+
+  @override
+  Widget build(BuildContext context) {
+    final running = ok == null;
+    final color = running ? p.textTertiary : (ok! ? p.success : p.danger);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: p.surface1,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          running
+              ? SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: p.brand),
+                )
+              : Icon(
+                  ok! ? Icons.check_circle_outline : Icons.error_outline,
+                  size: 15,
+                  color: color,
+                ),
+          const SizedBox(width: 8),
+          Text(
+            tool,
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: p.textPrimary),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              summary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: p.textSecondary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 历史工具结果折叠块。
+class _ToolResultsBlock extends StatelessWidget {
+  const _ToolResultsBlock({required this.results, required this.p});
+
+  final List<ToolResultPayload> results;
+  final OxyPalette p;
+
+  @override
+  Widget build(BuildContext context) {
+    if (results.isEmpty) return const SizedBox.shrink();
+    return Column(
+      children: [
+        for (final r in results)
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: p.surface1,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  r.isError ? Icons.error_outline : Icons.check_circle_outline,
+                  size: 15,
+                  color: r.isError ? p.danger : p.success,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  r.toolName,
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    r.content.split('\n').first,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: p.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// 输入条:模式胶囊 + 文本框 + 三态发送键。
 class _Composer extends ConsumerStatefulWidget {
   const _Composer();
@@ -456,12 +726,10 @@ class _Composer extends ConsumerStatefulWidget {
 
 class _ComposerState extends ConsumerState<_Composer> {
   final TextEditingController _textCtrl = TextEditingController();
-  final FocusNode _focusNode = FocusNode();
 
   @override
   void dispose() {
     _textCtrl.dispose();
-    _focusNode.dispose();
     super.dispose();
   }
 
@@ -470,7 +738,10 @@ class _ComposerState extends ConsumerState<_Composer> {
     final p = OxyPalette.of(context);
     final chat = ref.watch(chatControllerProvider);
     final streaming = chat.status == ChatStatus.streaming;
+    final compacting = chat.status == ChatStatus.compacting;
     final deepThink = ref.watch(deepThinkProvider);
+    final planMode = ref.watch(permissionModeProvider) == PermissionMode.plan;
+    final busy = streaming || compacting;
     final hasText = _textCtrl.text.trim().isNotEmpty;
 
     return Padding(
@@ -479,7 +750,6 @@ class _ComposerState extends ConsumerState<_Composer> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 模式胶囊行
           Row(
             children: [
               _ModeCapsule(
@@ -491,37 +761,35 @@ class _ComposerState extends ConsumerState<_Composer> {
               ),
               const SizedBox(width: 8),
               _ModeCapsule(
+                icon: Icons.article_outlined,
+                label: planMode ? '计划模式·开' : '计划模式',
+                active: planMode,
+                p: p,
+                onTap: () =>
+                    ref.read(permissionModeProvider.notifier).togglePlan(),
+              ),
+              const SizedBox(width: 8),
+              _ModeCapsule(
                 icon: Icons.travel_explore,
                 label: '联网搜索',
                 active: false,
                 enabled: false,
                 p: p,
-                onTap: () => _notYet(context, '联网搜索将在 M4 提供'),
-              ),
-              const SizedBox(width: 8),
-              _ModeCapsule(
-                icon: Icons.article_outlined,
-                label: '计划模式',
-                active: false,
-                enabled: false,
-                p: p,
-                onTap: () => _notYet(context, '计划模式将在 M4 提供'),
+                onTap: () {},
               ),
             ],
           ),
           const SizedBox(height: 8),
-          // 输入框 + 发送键
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
                 child: TextField(
                   controller: _textCtrl,
-                  focusNode: _focusNode,
                   minLines: 1,
                   maxLines: 6,
                   textInputAction: TextInputAction.send,
-                  onSubmitted: streaming ? null : (_) => _send(),
+                  onSubmitted: busy ? null : (_) => _send(),
                   onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(
                     hintText: '给 OxygenCode 发消息…',
@@ -530,10 +798,12 @@ class _ComposerState extends ConsumerState<_Composer> {
               ),
               const SizedBox(width: 8),
               _SendButton(
-                streaming: streaming,
-                enabled: hasText || streaming,
+                streaming: busy,
+                enabled: hasText || busy,
                 p: p,
-                onTap: streaming ? () => _stop() : _send,
+                onTap: busy
+                    ? () => ref.read(chatControllerProvider.notifier).stop()
+                    : _send,
               ),
             ],
           ),
@@ -548,18 +818,9 @@ class _ComposerState extends ConsumerState<_Composer> {
     _textCtrl.clear();
     setState(() {});
   }
-
-  void _stop() {
-    ref.read(chatControllerProvider.notifier).stop();
-  }
-
-  void _notYet(BuildContext context, String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
-  }
 }
 
-/// 模式胶囊(DeepSeek 式:激活时淡蓝底 + 蓝字)。
+/// 模式胶囊。
 class _ModeCapsule extends StatelessWidget {
   const _ModeCapsule({
     required this.icon,
@@ -592,9 +853,7 @@ class _ModeCapsule extends StatelessWidget {
                   : OxyColors.brandSoftDark)
               : Colors.transparent,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: active ? p.brand : p.divider,
-          ),
+          border: Border.all(color: active ? p.brand : p.divider),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -615,7 +874,7 @@ class _ModeCapsule extends StatelessWidget {
   }
 }
 
-/// 三态发送键:发送(有文本)/ 停止(流式中)/ 占位。
+/// 三态发送键。
 class _SendButton extends StatelessWidget {
   const _SendButton({
     required this.streaming,
@@ -634,9 +893,7 @@ class _SendButton extends StatelessWidget {
     final bg = streaming
         ? OxyColors.brandPressed
         : (enabled ? OxyColors.brand : p.surface2);
-    final fg = streaming || enabled
-        ? Colors.white
-        : p.textTertiary;
+    final fg = streaming || enabled ? Colors.white : p.textTertiary;
     return InkWell(
       borderRadius: BorderRadius.circular(22),
       onTap: onTap,

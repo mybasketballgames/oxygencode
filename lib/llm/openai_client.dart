@@ -31,13 +31,21 @@ class OpenAiCompatibleClient {
     final body = <String, dynamic>{
       'model': req.model,
       'stream': true,
-      'messages': [
-        if (req.system != null && req.system!.isNotEmpty)
-          {'role': 'system', 'content': req.system},
-        ...req.messages.map(_toApiMessage),
-      ],
+      'messages': _toApiMessages(req),
       'max_tokens': req.maxTokens,
       'temperature': req.temperature,
+      if (req.tools.isNotEmpty)
+        'tools': [
+          for (final t in req.tools)
+            {
+              'type': 'function',
+              'function': {
+                'name': t.name,
+                'description': t.description,
+                'parameters': t.parameters,
+              },
+            },
+        ],
     };
 
     Response<ResponseBody> resp;
@@ -80,8 +88,50 @@ class OpenAiCompatibleClient {
     }
   }
 
-  Map<String, dynamic> _toApiMessage(ChatMessage m) =>
-      {'role': m.role.name, 'content': m.content};
+  /// 统一消息 → OpenAI 兼容消息(含工具调用与结果)。
+  List<Map<String, dynamic>> _toApiMessages(LlmRequest req) {
+    final msgs = <Map<String, dynamic>>[];
+    if (req.system != null && req.system!.isNotEmpty) {
+      msgs.add({'role': 'system', 'content': req.system});
+    }
+    for (final m in req.messages) {
+      if (m.role == ChatRole.system) {
+        msgs.add({'role': 'system', 'content': m.content});
+        continue;
+      }
+      if (m.role == ChatRole.tool) {
+        for (final r in m.toolResults ?? const <ToolResultPayload>[]) {
+          msgs.add({
+            'role': 'tool',
+            'tool_call_id': r.toolCallId,
+            'content': r.content,
+          });
+        }
+        continue;
+      }
+      if (m.role == ChatRole.assistant &&
+          (m.toolCalls?.isNotEmpty ?? false)) {
+        msgs.add({
+          'role': 'assistant',
+          if (m.content.isNotEmpty) 'content': m.content,
+          'tool_calls': [
+            for (final tc in m.toolCalls!)
+              {
+                'id': tc.id,
+                'type': 'function',
+                'function': {
+                  'name': tc.name,
+                  'arguments': tc.argumentsJson,
+                },
+              },
+          ],
+        });
+        continue;
+      }
+      msgs.add({'role': m.role.name, 'content': m.content});
+    }
+    return msgs;
+  }
 }
 
 /// OpenAI 兼容流数据解析器(纯逻辑,可单测)。

@@ -1,42 +1,89 @@
-/// 聊天状态管理:流式对话、思考开关、中断。
+/// 聊天状态管理:Agent Loop 驱动的会话、权限审批桥、斜杠命令、compact。
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 
+import '../../agent/agent_loop.dart';
+import '../../agent/context.dart';
+import '../../agent/memory.dart';
+import '../../agent/permissions.dart';
+import '../../agent/tool_registry.dart';
+import '../../agent/tools/task_tools.dart';
+import '../../agent/tools/tool.dart';
+import '../../agent/tools/web_tools.dart';
+import '../../agent/workspace.dart';
 import '../../llm/llm_gateway.dart';
 import '../../llm/provider_catalog.dart';
 import '../../llm/protocol.dart';
 import '../settings/settings_controller.dart';
+import '../sessions/session_store.dart';
 
 /// 会话运行状态。
-enum ChatStatus { idle, streaming }
+enum ChatStatus { idle, streaming, compacting }
+
+/// UI 侧工具运行视图(流式过程中实时展示)。
+class ToolRunView {
+  ToolRunView({required this.tool, required this.summary, this.preview = ''});
+
+  final String tool;
+  final String summary;
+  final String preview;
+
+  /// null=运行中,true=成功,false=失败。
+  bool? ok;
+}
 
 /// 聊天页整体状态。
 class ChatState {
   const ChatState({
     this.messages = const [],
+    this.liveTools = const [],
     this.status = ChatStatus.idle,
     this.error,
+    this.sessionId,
+    this.sessionTitle,
   });
 
+  /// 会话转录(含工具结果消息)。
   final List<ChatMessage> messages;
+
+  /// 流式过程中的实时工具行。
+  final List<ToolRunView> liveTools;
+
   final ChatStatus status;
   final String? error;
+  final String? sessionId;
+  final String? sessionTitle;
 
   ChatState copyWith({
     List<ChatMessage>? messages,
+    List<ToolRunView>? liveTools,
     ChatStatus? status,
     String? error,
     bool clearError = false,
+    String? sessionId,
+    String? sessionTitle,
   }) =>
       ChatState(
         messages: messages ?? this.messages,
+        liveTools: liveTools ?? this.liveTools,
         status: status ?? this.status,
         error: clearError ? null : (error ?? this.error),
+        sessionId: sessionId ?? this.sessionId,
+        sessionTitle: sessionTitle ?? this.sessionTitle,
       );
 }
+
+/// OxygenCode 基础系统提示词(原创实现)。
+const String kBaseSystemPrompt = '你是 OxygenCode,运行在安卓设备上的 AI 编程智能体。'
+    '工作逻辑:先理解任务;需要信息时用只读工具(Read/Glob/Grep/WebFetch 等)查看;'
+    '修改文件前先阅读相关内容;一次只做必要修改;完成后自我检查。'
+    '任务复杂或步骤多时,先用 TaskCreate 建立任务清单,随执行用 TaskUpdate 更新状态。'
+    '回答使用用户的语言;专业、简洁、结构清晰;代码用 Markdown 代码块并标注语言。';
 
 /// "深度思考"模式胶囊开关。
 class DeepThinkToggle extends Notifier<bool> {
@@ -49,25 +96,121 @@ class DeepThinkToggle extends Notifier<bool> {
 final deepThinkProvider =
     NotifierProvider<DeepThinkToggle, bool>(DeepThinkToggle.new);
 
-/// OxygenCode 基础系统提示词(原创实现,后续里程碑按 Agent 内核扩展)。
-const String kBaseSystemPrompt = '你是 OxygenCode,一个运行在安卓设备上的 AI '
-    '编程助手。请用与用户相同的语言回答;回答保持专业、简洁、结构清晰;'
-    '涉及代码时使用 Markdown 代码块并标注语言。';
+/// 权限模式(计划模式胶囊 / 设置页都可切换)。
+class PermissionModeNotifier extends Notifier<PermissionMode> {
+  @override
+  PermissionMode build() => PermissionMode.defaultMode;
+
+  void set(PermissionMode mode) => state = mode;
+
+  void togglePlan() => state = state == PermissionMode.plan
+      ? PermissionMode.defaultMode
+      : PermissionMode.plan;
+}
+
+final permissionModeProvider =
+    NotifierProvider<PermissionModeNotifier, PermissionMode>(
+        PermissionModeNotifier.new);
+
+/// 待审批的权限请求(UI 弹审批卡)。
+class PendingApproval {
+  PendingApproval({
+    required this.tool,
+    required this.summary,
+    required this.completer,
+  });
+
+  final String tool;
+  final String summary;
+  final Completer<PermissionDecision> completer;
+}
+
+class PendingApprovalNotifier extends Notifier<PendingApproval?> {
+  @override
+  PendingApproval? build() => null;
+
+  void set(PendingApproval? value) => state = value;
+}
+
+final pendingApprovalProvider =
+    NotifierProvider<PendingApprovalNotifier, PendingApproval?>(
+        PendingApprovalNotifier.new);
+
+/// 全局工具注册表(插件/动态工具会向其注册)。
+final toolRegistryProvider = Provider<ToolRegistry>((ref) => ToolRegistry());
+
+/// Shell 执行器(M3 由 Linux 环境实现替换;当前不可用兜底)。
+final shellRunnerProvider = Provider<ShellRunner>((ref) => UnavailableShell());
+
+/// 应用文档目录(平台通道不可用时回退,测试环境安全)。
+Future<String> documentsBaseDir() async {
+  try {
+    final dir = await getApplicationDocumentsDirectory();
+    return dir.path;
+  } catch (_) {
+    return Directory.systemTemp.path;
+  }
+}
+
+/// 会话存储。
+final sessionStoreFutureProvider = FutureProvider<SessionStore>((ref) async {
+  return SessionStore(await documentsBaseDir());
+});
+
+/// 会话列表(可刷新)。
+class SessionsListNotifier extends Notifier<List<SessionMeta>> {
+  @override
+  List<SessionMeta> build() {
+    Future.microtask(() => reload());
+    return const [];
+  }
+
+  Future<void> reload() async {
+    try {
+      final store = await ref.read(sessionStoreFutureProvider.future);
+      state = await store.listSessions();
+    } catch (_) {
+      state = const [];
+    }
+  }
+
+  Future<void> remove(String id) async {
+    try {
+      final store = await ref.read(sessionStoreFutureProvider.future);
+      await store.deleteSession(id);
+      await reload();
+    } catch (_) {}
+  }
+}
+
+final sessionsListProvider =
+    NotifierProvider<SessionsListNotifier, List<SessionMeta>>(
+        SessionsListNotifier.new);
 
 /// 聊天控制器。
 class ChatController extends Notifier<ChatState> {
-  StreamSubscription<LlmEvent>? _sub;
+  StreamSubscription<AgentEvent>? _sub;
+  final ContextManager _context = ContextManager();
 
   @override
   ChatState build() {
     ref.onDispose(() => _sub?.cancel());
-    return const ChatState();
+    return ChatState(sessionId: _newSessionId());
   }
 
-  /// 发送一条用户消息并开始流式回复。
-  void send(String text) {
+  static String _newSessionId() => 's${DateTime.now().millisecondsSinceEpoch}';
+
+  // ---------- 公开操作 ----------
+
+  /// 发送一条用户消息(或斜杠命令)。
+  Future<void> send(String text) async {
     final content = text.trim();
-    if (content.isEmpty || state.status == ChatStatus.streaming) return;
+    if (content.isEmpty || state.status != ChatStatus.idle) return;
+
+    if (content.startsWith('/')) {
+      await _handleCommand(content);
+      return;
+    }
 
     final config = ref.read(activeConfigProvider);
     if (config == null) {
@@ -75,79 +218,374 @@ class ChatController extends Notifier<ChatState> {
       return;
     }
 
-    final user = ChatMessage(role: ChatRole.user, content: content);
-    final history = [...state.messages, user];
+    final registry = ref.read(toolRegistryProvider);
+    final services = await _buildServices();
+    final memory = MemoryManager(services.workspace.rootPath);
+    final history = _cleanHistory(state.messages);
+    final planMode = ref.read(permissionModeProvider) == PermissionMode.plan;
+
+    // 自动 compact。
+    var effectiveHistory = history;
+    if (_context.needsCompact(history)) {
+      await _runCompact(config.model, force: false);
+      if (state.status != ChatStatus.idle) return;
+      effectiveHistory = _cleanHistory(state.messages);
+    }
+
+    // 追加用户消息(供 UI 立即显示;Agent 内部自行构造)。
     state = state.copyWith(
-      messages: [...history, ChatMessage(role: ChatRole.assistant)],
+      messages: [
+        ...effectiveHistory,
+        ChatMessage(role: ChatRole.user, content: content),
+      ],
       status: ChatStatus.streaming,
       clearError: true,
+      liveTools: [],
+      sessionTitle: state.sessionTitle ?? _titleFrom(content),
     );
 
-    final deepThink = ref.read(deepThinkProvider);
-    final request = LlmRequest(
-      messages: history,
+    final pm = PermissionManager(mode: ref.read(permissionModeProvider));
+    final loop = AgentLoop(
+      streamFn: LlmGateway(config: config).stream,
       model: config.model,
-      system: kBaseSystemPrompt,
-      // 开启思考模式时,若为 Anthropic 协议则显式启用扩展思考。
+      registry: registry,
+      services: services,
+      permissionManager: pm,
+      systemPrompt: _buildSystemPrompt(services, memory),
+      readOnlyOnly: planMode,
       thinkingBudget:
-          deepThink && config.protocol == ProviderProtocol.anthropic ? 4096 : null,
-    );
+          ref.read(deepThinkProvider) &&
+                  config.protocol == ProviderProtocol.anthropic
+              ? 4096
+              : null,
+    )..asker = _askPermission;
 
     _sub?.cancel();
-    _sub = LlmGateway(config: config).stream(request).listen(_onEvent,
-        onError: (Object e) {
-      if (state.status == ChatStatus.streaming) {
+    _sub = loop.run(effectiveHistory, content).listen(
+          (event) => _onAgentEvent(event),
+          onError: (Object e) {
+            state = state.copyWith(status: ChatStatus.idle, error: '执行中断:$e');
+            _saveSession();
+          },
+          onDone: () {
+            if (state.status == ChatStatus.streaming) {
+              state = state.copyWith(status: ChatStatus.idle);
+              _saveSession();
+            }
+          },
+        );
+  }
+
+  /// 中断当前执行。
+  void stop() {
+    _sub?.cancel();
+    if (state.status != ChatStatus.idle) {
+      state = state.copyWith(status: ChatStatus.idle);
+      _saveSession();
+    }
+  }
+
+  /// 清空会话(保留会话 ID)。
+  void clear() {
+    _sub?.cancel();
+    state = ChatState(sessionId: state.sessionId ?? _newSessionId());
+    _saveSession();
+  }
+
+  /// 开启新会话。
+  void newSession() {
+    _sub?.cancel();
+    state = ChatState(sessionId: _newSessionId());
+    ref.read(sessionsListProvider.notifier).reload();
+  }
+
+  /// 加载历史会话。
+  Future<void> loadSession(String id) async {
+    if (state.status != ChatStatus.idle) return;
+    try {
+      final store = await ref.read(sessionStoreFutureProvider.future);
+      final messages = await store.loadSession(id);
+      final metas = await store.listSessions();
+      final meta = metas.where((m) => m.id == id).firstOrNull;
+      state = ChatState(
+        messages: messages,
+        sessionId: id,
+        sessionTitle: meta?.title,
+      );
+    } catch (e) {
+      state = state.copyWith(error: '加载会话失败:$e');
+    }
+  }
+
+  /// 导出当前会话为 Markdown,返回导出路径。
+  Future<String?> exportCurrent() async {
+    try {
+      final store = await ref.read(sessionStoreFutureProvider.future);
+      return store.exportMarkdown(state.sessionId ?? 'unknown', state.messages);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ---------- Agent 事件 ----------
+
+  void _onAgentEvent(AgentEvent event) {
+    switch (event) {
+      case AgentTextDelta():
+        _appendAssistant((m) => m.content += event.text);
+      case AgentThinkingDelta():
+        _appendAssistant((m) => m.thinking = (m.thinking ?? '') + event.text);
+      case AgentToolStarted():
         state = state.copyWith(
-            status: ChatStatus.idle, error: '连接中断:$e');
+          liveTools: [
+            ...state.liveTools,
+            ToolRunView(tool: event.tool, summary: event.summary),
+          ],
+        );
+      case AgentToolFinished():
+        _markLastRunningTool(event.ok);
+      case AgentToolDenied():
+        _markLastRunningTool(false);
+      case AgentCompleted():
+        state = state.copyWith(
+          messages: event.messages,
+          liveTools: [],
+          status: ChatStatus.idle,
+        );
+        _saveSession();
+        ref.read(sessionsListProvider.notifier).reload();
+      case AgentFailed():
+        state = state.copyWith(
+          messages: event.messages,
+          liveTools: [],
+          status: ChatStatus.idle,
+          error: event.message,
+        );
+        _saveSession();
+        ref.read(sessionsListProvider.notifier).reload();
+    }
+  }
+
+  void _markLastRunningTool(bool ok) {
+    final live = [...state.liveTools];
+    for (var i = live.length - 1; i >= 0; i--) {
+      if (live[i].ok == null) {
+        live[i].ok = ok;
+        break;
       }
+    }
+    state = state.copyWith(liveTools: live);
+  }
+
+  void _appendAssistant(void Function(ChatMessage m) mutate) {
+    final msgs = [...state.messages];
+    if (msgs.isNotEmpty && msgs.last.role == ChatRole.assistant) {
+      final last = msgs.last;
+      mutate(last);
+      msgs[msgs.length - 1] = last;
+    } else {
+      final m = ChatMessage(role: ChatRole.assistant);
+      mutate(m);
+      msgs.add(m);
+    }
+    state = state.copyWith(messages: msgs);
+  }
+
+  // ---------- 权限审批桥 ----------
+
+  Future<PermissionDecision> _askPermission(PermissionRequest req) {
+    final completer = Completer<PermissionDecision>();
+    ref.read(pendingApprovalProvider.notifier).set(PendingApproval(
+          tool: req.tool,
+          summary: req.summary,
+          completer: completer,
+        ));
+    return completer.future.then((d) {
+      ref.read(pendingApprovalProvider.notifier).set(null);
+      return d;
     });
   }
 
-  /// 中断当前流式回复。
-  void stop() {
-    _sub?.cancel();
-    if (state.status == ChatStatus.streaming) {
-      state = state.copyWith(status: ChatStatus.idle);
+  // ---------- 斜杠命令 ----------
+
+  Future<void> _handleCommand(String input) async {
+    final parts = input.substring(1).split(' ');
+    final name = parts.first.toLowerCase();
+    final args = parts.skip(1).join(' ').trim();
+
+    switch (name) {
+      case 'help':
+        _notice(_helpText());
+      case 'clear':
+        clear();
+      case 'new':
+        newSession();
+        _notice('已开启新会话。');
+      case 'compact':
+        final config = ref.read(activeConfigProvider);
+        if (config == null) {
+          _notice('未配置模型供应商,无法压缩。');
+        } else {
+          await _runCompact(config.model, force: true);
+        }
+      case 'model':
+        _notice('请在右上角设置页中切换供应商与模型。');
+      case 'env':
+        _notice('Linux 环境管理位于:设置 → Linux 环境(提供 Ubuntu 与运行时安装)。');
+      case 'tools':
+        final registry = ref.read(toolRegistryProvider);
+        final names = registry.tools.map((t) => t.name).join('、');
+        _notice('可用工具(${registry.tools.length}):$names');
+      case 'plugins':
+        _notice('插件市场位于:设置 → 插件(GitHub oxy-* 仓库)。');
+      default:
+        final template = await _loadCustomCommand(name);
+        if (template == null) {
+          _notice('未知命令 /$name。输入 /help 查看可用命令。');
+          return;
+        }
+        final prompt = template.replaceAll(r'$ARGUMENTS', args);
+        await send(prompt);
     }
   }
 
-  /// 清空会话。
-  void clear() {
-    _sub?.cancel();
-    state = const ChatState();
-  }
-
-  void _onEvent(LlmEvent event) {
-    switch (event) {
-      case TextDelta():
-        _appendToLastAssistant(content: event.text);
-      case ThinkingDelta():
-        _appendToLastAssistant(thinking: event.text);
-      case LlmError():
-        state = state.copyWith(status: ChatStatus.idle, error: event.message);
-        _sub?.cancel();
-      case LlmDone():
-        state = state.copyWith(status: ChatStatus.idle);
-      case ToolCallStart():
-      case ToolCallArgsDelta():
-        // 工具执行在 M2(Agent 内核)启用。
-        break;
-    }
-  }
-
-  void _appendToLastAssistant({String? content, String? thinking}) {
-    if (state.messages.isEmpty) return;
-    final msgs = [...state.messages];
-    final last = msgs.last;
-    if (last.role != ChatRole.assistant) return;
-    msgs[msgs.length - 1] = ChatMessage(
-      role: ChatRole.assistant,
-      content: content == null ? last.content : last.content + content,
-      thinking: thinking == null
-          ? last.thinking
-          : (last.thinking ?? '') + thinking,
+  void _notice(String text) {
+    state = state.copyWith(
+      messages: [
+        ...state.messages,
+        ChatMessage(role: ChatRole.assistant, content: text),
+      ],
     );
-    state = state.copyWith(messages: msgs);
+    _saveSession();
+  }
+
+  String _helpText() => '''可用命令:
+/help — 显示本帮助
+/new — 开启新会话
+/clear — 清空当前会话
+/compact — 压缩上下文(手动)
+/model — 模型切换指引
+/env — Linux 环境指引
+/tools — 列出可用工具
+/plugins — 插件市场指引
+
+自定义命令:放在工作区 .oxygencode/commands/<名称>.md,正文即提示词模板,\$ARGUMENTS 会被替换为参数。''';
+
+  Future<String?> _loadCustomCommand(String name) async {
+    try {
+      final ws = await Workspace.instance();
+      final f = File('${ws.rootPath}/.oxygencode/commands/$name.md');
+      if (f.existsSync()) return f.readAsStringSync();
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ---------- compact ----------
+
+  Future<void> _runCompact(String model, {required bool force}) async {
+    final history = _cleanHistory(state.messages);
+    if (history.isEmpty) return;
+    if (!force && !_context.needsCompact(history)) return;
+
+    state = state.copyWith(status: ChatStatus.compacting);
+    try {
+      final config = ref.read(activeConfigProvider);
+      if (config == null) {
+        state = state.copyWith(status: ChatStatus.idle);
+        return;
+      }
+      final req = _context.compactRequest(history, model);
+      final buf = StringBuffer();
+      await for (final ev in LlmGateway(config: config).stream(req)) {
+        if (ev is TextDelta) buf.write(ev.text);
+        if (ev is LlmError) {
+          state = state.copyWith(
+            status: ChatStatus.idle,
+            error: '压缩失败:${ev.message}',
+          );
+          return;
+        }
+      }
+      final compacted = _context.applyCompact(history, buf.toString());
+      state = state.copyWith(
+        messages: compacted,
+        status: ChatStatus.idle,
+        clearError: true,
+      );
+      _notice(force ? '上下文已压缩。' : '上下文较长,已自动压缩。');
+    } catch (e) {
+      state = state.copyWith(status: ChatStatus.idle, error: '压缩失败:$e');
+    }
+  }
+
+  // ---------- 内部 ----------
+
+  /// 深拷贝历史(去除尾空助手消息)。
+  List<ChatMessage> _cleanHistory(List<ChatMessage> messages) {
+    final msgs = messages
+        .where((m) => m.role != ChatRole.system)
+        .map((m) => ChatMessage(
+              role: m.role,
+              content: m.content,
+              thinking: m.thinking,
+              toolCalls: m.toolCalls,
+              toolResults: m.toolResults,
+            ))
+        .toList();
+    while (msgs.isNotEmpty &&
+        msgs.last.role == ChatRole.assistant &&
+        msgs.last.content.isEmpty &&
+        (msgs.last.toolCalls?.isEmpty ?? true)) {
+      msgs.removeLast();
+    }
+    return msgs;
+  }
+
+  Future<AgentServices> _buildServices() async {
+    final ws = await Workspace.instance();
+    final todos = FileTodoStore(ws.rootPath);
+    return AgentServices(
+      workspace: ws,
+      shell: ref.read(shellRunnerProvider),
+      todos: todos,
+      web: DioWebService(),
+    );
+  }
+
+  String _buildSystemPrompt(AgentServices services, MemoryManager memory) {
+    final buf = StringBuffer(kBaseSystemPrompt);
+    buf.writeln();
+    buf.writeln();
+    buf.writeln('## 运行环境');
+    buf.writeln('- 工作区目录:${services.workspace.rootPath}');
+    buf.writeln(
+        '- 平台:Android(文件工具被限制在工作区内;Bash 依赖内置 Linux 环境)');
+    buf.writeln('- 当前时间:${DateTime.now().toIso8601String()}');
+    final oxy = memory.load();
+    if (oxy != null) {
+      buf.writeln();
+      buf.writeln('## 工作区记忆(OXYGEN.md)');
+      buf.writeln(oxy);
+    }
+    return buf.toString();
+  }
+
+  String _titleFrom(String text) {
+    final t = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length <= 24 ? t : '${t.substring(0, 24)}…';
+  }
+
+  Future<void> _saveSession() async {
+    try {
+      final store = await ref.read(sessionStoreFutureProvider.future);
+      await store.saveSession(
+        state.sessionId ?? _newSessionId(),
+        state.messages,
+        title: state.sessionTitle,
+      );
+    } catch (_) {}
   }
 }
 

@@ -28,6 +28,63 @@ class AnthropicClient {
   final String endpoint;
   final Dio _dio;
 
+  /// 统一消息 → Anthropic content blocks(含 tool_use / tool_result)。
+  List<Map<String, dynamic>> _toApiMessages(LlmRequest req) {
+    final msgs = <Map<String, dynamic>>[];
+    for (final m in req.messages) {
+      if (m.role == ChatRole.system) continue;
+      if (m.role == ChatRole.tool) {
+        msgs.add({
+          'role': 'user',
+          'content': [
+            for (final r in m.toolResults ?? const <ToolResultPayload>[])
+              {
+                'type': 'tool_result',
+                'tool_use_id': r.toolCallId,
+                'content': r.content,
+                if (r.isError) 'is_error': true,
+              },
+          ],
+        });
+        continue;
+      }
+      if (m.role == ChatRole.assistant &&
+          (m.toolCalls?.isNotEmpty ?? false)) {
+        msgs.add({
+          'role': 'assistant',
+          'content': [
+            if (m.content.isNotEmpty)
+              {'type': 'text', 'text': m.content},
+            for (final tc in m.toolCalls!)
+              {
+                'type': 'tool_use',
+                'id': tc.id,
+                'name': tc.name,
+                'input': _tryParseJson(tc.argumentsJson),
+              },
+          ],
+        });
+        continue;
+      }
+      msgs.add({
+        'role': m.role == ChatRole.user ? 'user' : 'assistant',
+        'content': [
+          {'type': 'text', 'text': m.content},
+        ],
+      });
+    }
+    return msgs;
+  }
+
+  static dynamic _tryParseJson(String source) {
+    try {
+      if (source.trim().isEmpty) return <String, dynamic>{};
+      final v = jsonDecode(source);
+      return v is Map<String, dynamic> ? v : <String, dynamic>{};
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
   /// 发起流式请求,产出统一事件流。
   Stream<LlmEvent> stream(LlmRequest req) async* {
     // 开启扩展思考时,思考 token 计入 max_tokens,且 temperature 必须省略。
@@ -37,21 +94,21 @@ class AnthropicClient {
       'max_tokens':
           thinking != null ? req.maxTokens + thinking : req.maxTokens,
       'stream': true,
-      'messages': [
-        for (final m in req.messages)
-          if (m.role != ChatRole.system)
-            {
-              'role': m.role == ChatRole.user ? 'user' : 'assistant',
-              'content': [
-                {'type': 'text', 'text': m.content},
-              ],
-            },
-      ],
+      'messages': _toApiMessages(req),
       if (req.system != null && req.system!.isNotEmpty)
         'system': req.system,
       if (thinking != null)
         'thinking': {'type': 'enabled', 'budget_tokens': thinking},
       if (thinking == null) 'temperature': req.temperature,
+      if (req.tools.isNotEmpty)
+        'tools': [
+          for (final t in req.tools)
+            {
+              'name': t.name,
+              'description': t.description,
+              'input_schema': t.parameters,
+            },
+        ],
     };
 
     Response<ResponseBody> resp;
