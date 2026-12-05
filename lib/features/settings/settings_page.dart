@@ -1,0 +1,432 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../design/tokens.dart';
+import '../../llm/llm_gateway.dart';
+import '../../llm/provider_catalog.dart';
+import '../../llm/provider_config.dart';
+import 'settings_controller.dart';
+
+/// 设置页:模型供应商配置管理(M1)。
+class SettingsPage extends ConsumerWidget {
+  const SettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final configs = ref.watch(providerConfigListProvider);
+    final activeId = ref.watch(activeConfigIdProvider);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('模型供应商')),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: OxyColors.brand,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add),
+        label: const Text('添加供应商'),
+        onPressed: () => _pickTemplate(context, ref),
+      ),
+      body: configs.isEmpty
+          ? const _EmptyState()
+          : ListView.builder(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+              itemCount: configs.length,
+              itemBuilder: (context, i) {
+                final c = configs[i];
+                return _ConfigCard(
+                  config: c,
+                  isActive: c.id == activeId,
+                );
+              },
+            ),
+    );
+  }
+
+  Future<void> _pickTemplate(BuildContext context, WidgetRef ref) async {
+    final template = await showModalBottomSheet<ProviderTemplate>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => const _TemplateSheet(),
+    );
+    if (template == null || !context.mounted) return;
+    await showProviderEditor(
+      context,
+      ref,
+      initial: ProviderConfig(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        name: template.name,
+        protocol: template.protocol,
+        baseUrl: template.baseUrl,
+        apiKey: '',
+        model: '',
+      ),
+      isNew: true,
+    );
+  }
+}
+
+/// 供应商配置编辑表单(新增与编辑共用)。
+Future<void> showProviderEditor(
+  BuildContext context,
+  WidgetRef ref, {
+  required ProviderConfig initial,
+  required bool isNew,
+}) async {
+  final p = OxyPalette.of(context);
+  final nameCtrl = TextEditingController(text: initial.name);
+  final urlCtrl = TextEditingController(text: initial.baseUrl);
+  final keyCtrl = TextEditingController(text: initial.apiKey);
+  final modelCtrl = TextEditingController(text: initial.model);
+
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      backgroundColor: p.canvas,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        isNew ? '配置供应商' : '编辑配置',
+        style: TextStyle(color: p.textPrimary, fontSize: 18),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '协议:${initial.protocol.label}',
+              style: TextStyle(fontSize: 12, color: p.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(hintText: '名称'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: urlCtrl,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(hintText: 'BaseURL'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: keyCtrl,
+              obscureText: true,
+              decoration:
+                  const InputDecoration(hintText: 'API Key(本地加密存储)'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: modelCtrl,
+              decoration:
+                  const InputDecoration(hintText: '模型,如 deepseek-chat'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: OxyColors.brand),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('保存'),
+        ),
+      ],
+    ),
+  );
+
+  if (saved == true) {
+    final updated = initial.copyWith(
+      name: nameCtrl.text.trim(),
+      baseUrl: urlCtrl.text.trim(),
+      apiKey: keyCtrl.text.trim(),
+      model: modelCtrl.text.trim(),
+    );
+    if (isNew) {
+      await ref.read(providerConfigListProvider.notifier).add(updated);
+    } else {
+      await ref.read(providerConfigListProvider.notifier).update(updated);
+    }
+  }
+}
+
+/// 空状态。
+class _EmptyState extends StatelessWidget {
+  const _EmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = OxyPalette.of(context);
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.cloud_off_outlined, size: 44, color: p.textTertiary),
+          const SizedBox(height: 12),
+          Text('还没有供应商配置', style: TextStyle(color: p.textSecondary)),
+          const SizedBox(height: 4),
+          Text(
+            '从内置模板创建,支持 28+ 国内外供应商',
+            style: TextStyle(fontSize: 12, color: p.textTertiary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 单个配置卡片。
+class _ConfigCard extends ConsumerStatefulWidget {
+  const _ConfigCard({required this.config, required this.isActive});
+
+  final ProviderConfig config;
+  final bool isActive;
+
+  @override
+  ConsumerState<_ConfigCard> createState() => _ConfigCardState();
+}
+
+class _ConfigCardState extends ConsumerState<_ConfigCard> {
+  bool _testing = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.config;
+    final p = OxyPalette.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: p.surface1,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: widget.isActive ? OxyColors.brand : p.divider,
+          width: widget.isActive ? 1.5 : 1,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => ref.read(activeConfigIdProvider.notifier).set(c.id),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              Icon(
+                widget.isActive
+                    ? Icons.check_circle
+                    : Icons.radio_button_unchecked,
+                color: widget.isActive ? OxyColors.brand : p.textTertiary,
+                size: 22,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            c.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: p.surface2,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            c.protocol.label,
+                            style:
+                                TextStyle(fontSize: 10, color: p.textSecondary),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      c.model.isEmpty ? '未设置模型' : c.model,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: c.model.isEmpty ? p.danger : p.textSecondary),
+                    ),
+                    if (c.baseUrl.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        c.baseUrl,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: p.textTertiary),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (_testing)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                PopupMenuButton<String>(
+                  icon: Icon(Icons.more_vert, size: 20, color: p.textTertiary),
+                  color: p.surface3,
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(value: 'test', child: Text('测试连接')),
+                    PopupMenuItem(value: 'edit', child: Text('编辑')),
+                    PopupMenuItem(value: 'delete', child: Text('删除')),
+                  ],
+                  onSelected: (action) => _onAction(action, context),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _onAction(String action, BuildContext context) async {
+    final c = widget.config;
+    final messenger = ScaffoldMessenger.of(context);
+    switch (action) {
+      case 'test':
+        setState(() => _testing = true);
+        String message;
+        try {
+          final elapsed = await LlmGateway(config: c).ping();
+          message = '连接成功,耗时 ${elapsed.inMilliseconds} ms';
+        } on LlmException catch (e) {
+          message = '连接失败:${e.message}';
+        } catch (e) {
+          message = '连接失败:$e';
+        }
+        if (!mounted) return;
+        setState(() => _testing = false);
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: message.startsWith('连接成功')
+                ? OxyColors.success
+                : OxyColors.danger,
+          ),
+        );
+      case 'edit':
+        await showProviderEditor(context, ref, initial: c, isNew: false);
+      case 'delete':
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('删除配置'),
+            content: Text('确定删除「${c.name}」吗?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('取消'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text('删除', style: TextStyle(color: OxyColors.danger)),
+              ),
+            ],
+          ),
+        );
+        if (confirmed == true && mounted) {
+          ref.read(providerConfigListProvider.notifier).remove(c.id);
+        }
+    }
+  }
+}
+
+/// 供应商模板选择底部弹层。
+class _TemplateSheet extends StatelessWidget {
+  const _TemplateSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = OxyPalette.of(context);
+    final international = kProviderTemplates
+        .where((t) => t.region == ProviderRegion.international)
+        .toList();
+    final domestic = kProviderTemplates
+        .where((t) => t.region == ProviderRegion.domestic)
+        .toList();
+
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.72,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '选择供应商模板',
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary),
+                ),
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                children: [
+                  _section(context, p, '国内', domestic),
+                  _section(context, p, '国际', international),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _section(BuildContext context, OxyPalette p, String title,
+      List<ProviderTemplate> list) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Text(
+            title,
+            style: TextStyle(fontSize: 12, color: p.textTertiary),
+          ),
+        ),
+        ...list.map((t) => ListTile(
+              dense: true,
+              shape:
+                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              title: Text(t.name,
+                  style: TextStyle(fontSize: 14, color: p.textPrimary)),
+              subtitle: t.note.isEmpty
+                  ? null
+                  : Text(t.note,
+                      style: TextStyle(fontSize: 11, color: p.textTertiary)),
+              trailing: Text(
+                t.protocol.label,
+                style: TextStyle(fontSize: 10, color: p.textTertiary),
+              ),
+              onTap: () => Navigator.pop(context, t),
+            )),
+      ],
+    );
+  }
+}

@@ -15,6 +15,15 @@ class OxyColors {
   /// 品牌色按下态。
   static const Color brandPressed = Color(0xFF3B57E0);
 
+  /// 聊天界面主交互蓝(按钮、链接、登录框等)。
+  static const Color brandChat = Color(0xFF3964FE);
+
+  /// 辅助强调蓝(链接、信息按钮、焦点环、侧边栏选中项)。
+  static const Color brandAccent = Color(0xFF4176E6);
+
+  /// 开发者平台辅助蓝(API 文档、平台 UI)。
+  static const Color brandPlatform = Color(0xFF3B82F6);
+
   /// 深色模式下选中胶囊/用户气泡底色(品牌蓝的暗色柔和变体)。
   static const Color brandSoftDark = Color(0xFF1E2240);
 
@@ -30,7 +39,7 @@ class OxyColors {
   static const Color darkDivider = Color(0xFF2E2F33);
   static const Color darkTextPrimary = Color(0xFFECECEC);
   static const Color darkTextSecondary = Color(0xFF9A9BA0);
-  static const Color darkTextTertiary = Color(0xFF6A6B70);
+  static const Color darkTextTertiary = Color(0xFF8A8B90);
 
   // ---------- 浅色主题 ----------
   static const Color lightCanvas = Color(0xFFFFFFFF);
@@ -38,14 +47,14 @@ class OxyColors {
   static const Color lightSurface2 = Color(0xFFECEEF2);
   static const Color lightReasoningBg = Color(0xFFF7F8FA);
   static const Color lightDivider = Color(0xFFE4E6EB);
-  static const Color lightTextPrimary = Color(0xFF0D0D0D);
-  static const Color lightTextSecondary = Color(0xFF5D5D5D);
-  static const Color lightTextTertiary = Color(0xFF8A8B90);
+  static const Color lightTextPrimary = Color(0xFF0F1115);
+  static const Color lightTextSecondary = Color(0xFF61666B);
+  static const Color lightTextTertiary = Color(0xFF81858C);
 
-  // ---------- 语义色 ----------
-  static const Color success = Color(0xFF2EBD85);
-  static const Color danger = Color(0xFFE5484D);
-  static const Color warning = Color(0xFFF5A623);
+  // ---------- 语义色(评审确认版) ----------
+  static const Color success = Color(0xFF22C55E);
+  static const Color danger = Color(0xFFEF4444);
+  static const Color warning = Color(0xFFF97316);
 }
 
 /// 语义化配色面板:UI 层只通过 [OxyPalette] 取色,禁止直接裸写颜色。

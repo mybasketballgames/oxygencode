@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 访问 LLM 供应商 API 与下载 Ubuntu 环境资源 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="oxygencode"
         android:name="${applicationName}"

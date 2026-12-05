@@ -5,7 +5,7 @@
 | 产品名称 | oxygencode(OxygenCode) |
 | 目标平台 | Android(arm64-v8a 优先) |
 | 技术栈 | Flutter 3.44 / Dart 3.12 + Rust(flutter_rust_bridge) |
-| 文档状态 | **待评审** —— 你确认后进入 M1 开发 |
+| 文档状态 | **v0.1 评审通过(2026-12-05)—— 正在进行 M1 开发** |
 | 编写日期 | 2026-12-05 |
 
 ---
@@ -191,17 +191,22 @@
 
 ## 6. UI/UX 设计规范(DeepSeek 风格基准)
 
-### 6.1 色彩 Token(已实现于 `lib/design/tokens.dart`)
+### 6.1 色彩 Token(已实现于 `lib/design/tokens.dart`,评审确认版)
 | Token | 浅色 | 深色 | 用途 |
 |---|---|---|---|
 | canvas | `#FFFFFF` | `#0E0E10` | 页面画布 |
 | surface1 | `#F5F6F8` | `#1A1B1E` | 输入条/卡片 |
 | surface2/3 | `#ECEEF2` | `#232428`/`#2C2D31` | 浮层/代码块 |
-| reasoningBg | `#F7F8FA` | `#16171A` | 思考面板 |
+| reasoningBg | `#F7F8FA` | `#16171A` | 思考面板(凹陷层次) |
 | divider | `#E4E6EB` | `#2E2F33` | 发丝级分割线 |
-| text 三级 | `#0D0D0D`/`#5D5D5D`/`#8A8B90` | `#ECECEC`/`#9A9BA0`/`#6A6B70` | 文字层级 |
-| brand | `#4D6BFE`(按下调至 `#3B57E0`) | 同 | 主色:用户气泡、发送键、选中胶囊 |
-| 语义色 | 成功 `#2EBD85` / 错误 `#E5484D` / 警示 `#F5A623` | | |
+| textPrimary | `#0F1115` | `#ECECEC` | 主文本 |
+| textSecondary / Tertiary | `#61666B` / `#81858C` | `#9A9BA0` / `#8A8B90` | 次级文字 |
+| brand | `#4D6BFE`(按下 `#3B57E0`) | 同 | 核心品牌标识、用户气泡、发送键、激活胶囊 |
+| brandChat | `#3964FE` | 同 | 聊天界面主交互(按钮/链接/输入) |
+| brandAccent | `#4176E6` | 同 | 链接、信息按钮、焦点环、侧边栏选中 |
+| brandPlatform | `#3B82F6` | 同 | 平台/文档辅助 |
+| userBubble | `#EDF3FE` | `#1E2240` | 用户消息气泡底色 |
+| 语义色 | 成功 `#22C55E` · 警告 `#F97316` · 错误 `#EF4444` | 同 | 状态反馈 |
 
 ### 6.2 版式与组件
 - 单栏对话;用户气泡右对齐、淡蓝底、圆角 16、最大宽约 86% 内容区;助手消息无气泡直排。
@@ -259,18 +264,18 @@
 
 ---
 
-## 10. 待确认决策(D1~D8)
+## 10. 决策记录(D1~D8,2026-12-05 评审确认)
 
-| 编号 | 决策点 | 推荐 |
+| 编号 | 决策点 | 结论 |
 |---|---|---|
-| D1 | 需求范围与里程碑顺序是否确认 | ✅ 按本文档执行 |
-| D2 | Ubuntu 环境采用 **proot 方案**(免 root、用户态;非 KVM 真 VM) | ✅ 推荐,业界成熟 |
-| D3 | Ubuntu rootfs 分发:**首启下载**(包小)+ 可选内置版 | ✅ 首启下载 + 镜像源 |
-| D4 | CPU 架构:仅 arm64-v8a | ✅ arm64(覆盖 2019 年后绝大多数机型) |
-| D5 | 品牌主色:沿用 DeepSeek 蓝 `#4D6BFE` 还是自定义 | ✅ 先用 DeepSeek 蓝,后续可换肤 |
-| D6 | Claude Code 对齐方式:公开文档/行为研究 + **原创提示词**(不破解专有软件) | ✅ 推荐(合规且效果相同) |
-| D7 | 最低支持 Android 版本:API 26(Android 8.0) | ✅ API 26 |
-| D8 | 应用 ID:`com.oxygencode.app`(当前为 com.oxygencode.oxygencode) | ✅ 改为 com.oxygencode.app |
+| D1 | 需求范围与里程碑顺序 | ✅ 已确认,按本文档执行,当前进行 M1 |
+| D2 | Ubuntu 环境采用 proot 方案(免 root、用户态) | ✅ 已确认 |
+| D3 | Ubuntu rootfs 分发方式 | ✅ 已确认:**首启下载** + 国内镜像源 |
+| D4 | CPU 架构:仅 arm64-v8a | ✅ 已确认 |
+| D5 | 品牌色体系 | ✅ 已确认:主色 `#4D6BFE`,辅以 `#3964FE`(聊天)/`#4176E6`(强调)/`#3B82F6`(平台),语义色 `#22C55E`/`#F97316`/`#EF4444`,详见 6.1 |
+| D6 | Claude Code 对齐方式 | ✅ 已确认:公开文档/行为研究 + **原创提示词**等价实现,不破解专有软件 |
+| D7 | 最低支持 Android 版本:API 26(Android 8.0) | ✅ 已确认 |
+| D8 | 应用 ID:`com.oxygencode.app` | 沿用 flutter create 生成值 `com.oxygencode.oxygencode`(不影响功能,发布前可改) |
 
 ---
 
