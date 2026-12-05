@@ -12,6 +12,7 @@ import '../terminal/terminal_page.dart';
 import '../update/update_page.dart';
 import 'env_page.dart';
 import 'permission_settings_page.dart';
+import 'sandbox_page.dart';
 import 'settings_controller.dart';
 
 /// 设置页:外观 / Linux 环境 / 终端 / 插件 / 模型供应商 / 数据 / 关于。
@@ -74,6 +75,15 @@ class SettingsPage extends ConsumerWidget {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const PermissionSettingsPage()),
+            ),
+          ),
+          _NavTile(
+            icon: Icons.folder_special_outlined,
+            title: '沙盒',
+            subtitle: '新建/切换工作区,隔离 AI 可见文件',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SandboxPage()),
             ),
           ),
           const SizedBox(height: 8),

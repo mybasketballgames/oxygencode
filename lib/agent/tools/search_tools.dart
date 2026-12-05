@@ -17,8 +17,14 @@ class GlobMatcher {
       final ch = pattern[i];
       if (ch == '*') {
         if (i + 1 < pattern.length && pattern[i + 1] == '*') {
-          buf.write('.*');
-          i++; // 跳过第二个 *
+          // `**/` 表示零或多层目录(标准 glob 语义),根层文件也应匹配。
+          if (i + 2 < pattern.length && pattern[i + 2] == '/') {
+            buf.write('(?:[^/]+/)*');
+            i += 2;
+          } else {
+            buf.write('.*');
+            i++;
+          }
         } else {
           buf.write('[^/]*');
         }

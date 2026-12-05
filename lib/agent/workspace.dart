@@ -8,8 +8,17 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'tools/tool.dart' show WorkspaceRef;
+
+/// 工作区描述(沙盒)。
+class WorkspaceInfo {
+  const WorkspaceInfo({required this.id, required this.name, required this.path});
+  final String id;
+  final String name;
+  final String path;
+}
 
 /// 工作区。
 class Workspace implements WorkspaceRef {
@@ -21,16 +30,102 @@ class Workspace implements WorkspaceRef {
 
   static Workspace? _instance;
 
-  /// 获取(并按需创建)全局工作区。
+  /// 获取(并按需创建)当前沙盒工作区。
   static Future<Workspace> instance() async {
     final cached = _instance;
     if (cached != null && Directory(cached.rootPath).existsSync()) {
       return cached;
     }
-    final root = Directory(p.join(await _baseDir(), 'workspace'));
+    final id = await currentId();
+    final root = Directory(p.join(await _baseDir(), 'workspaces', id));
     await root.create(recursive: true);
+    // 迁移旧版单工作区内容(避免升级后文件"消失")。
+    if (id == 'default') {
+      final legacy = Directory(p.join(await _baseDir(), 'workspace'));
+      if (legacy.existsSync() && root.listSync().isEmpty) {
+        for (final e in legacy.listSync()) {
+          final dest = p.join(root.path, p.basename(e.path));
+          if (e is File) {
+            await e.copy(dest);
+          } else if (e is Directory) {
+            await _copyDir(e, Directory(dest));
+          }
+        }
+      }
+    }
     _instance = Workspace._(root.path);
     return _instance!;
+  }
+
+  static Future<void> _copyDir(Directory from, Directory to) async {
+    await to.create(recursive: true);
+    await for (final e in from.list()) {
+      final dest = p.join(to.path, p.basename(e.path));
+      if (e is File) {
+        await e.copy(dest);
+      } else if (e is Directory) {
+        await _copyDir(e, Directory(dest));
+      }
+    }
+  }
+
+  /// 工作区列表(沙盒管理)。
+  static Future<List<WorkspaceInfo>> list() async {
+    final base = await _baseDir();
+    final root = Directory('$base/workspaces');
+    if (!root.existsSync()) return const [];
+    final items = <WorkspaceInfo>[];
+    for (final e in root.listSync().whereType<Directory>()) {
+      items.add(WorkspaceInfo(
+          id: p.basename(e.path), name: p.basename(e.path), path: e.path));
+    }
+    items.sort((a, b) => a.name.compareTo(b.name));
+    return items;
+  }
+
+  /// 新建工作区(沙盒):同名则直接切换过去。
+  static Future<WorkspaceInfo> create(String name) async {
+    final clean = name.trim().replaceAll(RegExp(r'[^\w\u4e00-\u9fa5\-]'), '_');
+    if (clean.isEmpty) throw ArgumentError('工作区名称不能为空');
+    final base = await _baseDir();
+    final dir = Directory('$base/workspaces/$clean');
+    await dir.create(recursive: true);
+    final info =
+        WorkspaceInfo(id: clean, name: clean, path: dir.path);
+    await switchTo(info.id);
+    return info;
+  }
+
+  /// 切换当前工作区,后续所有文件工具作用于新目录。
+  static Future<void> switchTo(String id) async {
+    final base = await _baseDir();
+    final dir = Directory('$base/workspaces/$id');
+    await dir.create(recursive: true);
+    _instance = Workspace._(dir.path);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('oxy.workspace', id);
+  }
+
+  /// 删除工作区(当前工作区不允许删除,自动回退默认)。
+  static Future<bool> delete(String id) async {
+    final base = await _baseDir();
+    final dir = Directory('$base/workspaces/$id');
+    if (!dir.existsSync()) return false;
+    await dir.delete(recursive: true);
+    if (_instance?.rootPath == dir.path) {
+      await switchTo('default');
+    }
+    return true;
+  }
+
+  /// 当前工作区 id。
+  static Future<String> currentId() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString('oxy.workspace') ?? 'default';
+    } catch (_) {
+      return 'default';
+    }
   }
 
   /// 测试注入。

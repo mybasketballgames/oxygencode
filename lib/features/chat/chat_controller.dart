@@ -94,11 +94,20 @@ class ChatState {
 }
 
 /// OxygenCode 基础系统提示词(原创实现)。
-const String kBaseSystemPrompt = '你是 OxygenCode,运行在安卓设备上的 AI 编程智能体。'
-    '工作逻辑:先理解任务;需要信息时用只读工具(Read/Glob/Grep/WebFetch 等)查看;'
-    '修改文件前先阅读相关内容;一次只做必要修改;完成后自我检查。'
-    '任务复杂或步骤多时,先用 TaskCreate 建立任务清单,随执行用 TaskUpdate 更新状态。'
-    '回答使用用户的语言;专业、简洁、结构清晰;代码用 Markdown 代码块并标注语言。';
+const String kBaseSystemPrompt = '你是 OxygenCode,运行在安卓设备上的 AI 编程智能体。\n'
+    '【工作方式】先理解任务;需要信息时用只读工具(Read/Glob/Grep/WebFetch 等)查看;'
+    '修改文件前先阅读相关内容;一次只做必要修改;完成后自我检查。\n'
+    '任务复杂或步骤多时,先用 TaskCreate 建立任务清单,随执行用 TaskUpdate 更新状态。\n'
+    '回答使用用户的语言;专业、简洁、结构清晰;代码用 Markdown 代码块并标注语言。\n\n'
+    '【工具纪律(重要)】\n'
+    '- 每次调用工具前先判断:是否真的需要?参数名必须与工具 Schema 完全一致。\n'
+    '- 工具返回错误时,绝不原样重试:读错误信息,修正参数或换一种方法;'
+    '连续两次失败就停下来,向用户说明卡点并请求指引。\n'
+    '- 禁止重复调用同一工具+相同参数;发现没有新信息时立即停止工具调用并给出结论。\n'
+    '- 单次任务的工具调用总量控制在 15 次以内;接近上限时停止扩展,总结已有结果。\n'
+    '- 能用一次 Glob/Grep 解决的不要拆成十次;能用已有上下文回答的不要重复读取。\n'
+    '- 若某工具始终不可用(如 Bash 提示 Ubuntu 环境未安装),改用其他工具或明确告知用户,'
+    '不得反复重试。';
 
 /// "深度思考"档位:0=关 1=低 2=中 3=高 4=极致。
 /// 对支持思考的模型生效(如 Anthropic 扩展思考预算;其他厂商由模型自行推理)。
@@ -657,6 +666,18 @@ class ChatController extends Notifier<ChatState> {
         _markLastRunningTool(event.ok);
       case AgentToolDenied():
         _markLastRunningTool(false);
+      case AgentBlockBreak():
+        // 每轮工具调用后收束成一个块:清空实时工具行,插入分隔标记。
+        state = state.copyWith(
+          messages: [
+            ...state.messages,
+            ChatMessage(
+              role: ChatRole.system,
+              content: '── 第 ${event.turn} 轮 · ${event.toolCount} 次工具调用 ──',
+            ),
+          ],
+          liveTools: [],
+        );
       case AgentCompleted():
         state = state.copyWith(
           messages: event.messages,

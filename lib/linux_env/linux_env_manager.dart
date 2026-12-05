@@ -20,6 +20,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../agent/tools/tool.dart';
+import '../agent/workspace.dart';
 
 /// 环境安装阶段。
 enum LinuxEnvPhase {
@@ -272,6 +273,15 @@ class LinuxEnvManager {
       await _extractTarGz(rootfsTar, rootfsDir);
       await rootfsTar.delete();
 
+      // 安装后完整性校验:ubuntu-base 解压必须含 /bin/bash 与 /etc。
+      final bash = File('${rootfsDir.path}/bin/bash');
+      if (!bash.existsSync()) {
+        _set(LinuxEnvState(
+            phase: LinuxEnvPhase.failed,
+            error: '解压后的 Ubuntu 缺少 /bin/bash(文件损坏或旧版残留),请重试安装'));
+        return false;
+      }
+
       // 写 DNS(ubuntu-base 无 resolv.conf)。
       final etcDir = Directory('${rootfsDir.path}/etc');
       if (etcDir.existsSync()) {
@@ -340,22 +350,21 @@ class LinuxEnvManager {
     }
   }
 
-  Future<String> _docsDir() async {
-    try {
-      return (await getApplicationDocumentsDirectory()).path;
-    } catch (_) {
-      return Directory.systemTemp.path;
-    }
+  /// 宿主侧工作区路径(与 Workspace.instance().rootPath 一致)。
+  Future<String> hostWorkspacePath() async {
+    final ws = await Workspace.instance();
+    return ws.rootPath;
   }
-
-  /// 宿主侧工作区路径(与 Workspace.rootPath 一致)。
-  Future<String> hostWorkspacePath() async =>
-      '${await _docsDir()}/workspace';
 
   /// 构建 proot 参数(共享给 Shell 与终端页)。
   Future<List<String>> prootArgs({bool loginShell = false}) async {
     final rootfs = await rootfsPath();
-    final ws = '${await _docsDir()}/workspace';
+    final ws = await hostWorkspacePath();
+    // 完整性校验:旧版 404 rootfs 会缺 /bin/bash,proot 会报晦涩错误。
+    if (!File('$rootfs/bin/bash').existsSync()) {
+      throw StateError(
+          'Ubuntu rootfs 不完整(缺少 /bin/bash)。请到 设置 → Linux 环境 重新安装。');
+    }
     return [
       '-0',
       '-r', rootfs,

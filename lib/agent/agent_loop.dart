@@ -70,6 +70,13 @@ class AgentFailed extends AgentEvent {
   final String message;
 }
 
+/// 过程块分隔(每轮思考/工具调用后新开一个展示块)。
+class AgentBlockBreak extends AgentEvent {
+  const AgentBlockBreak({required this.turn, required this.toolCount});
+  final int turn;
+  final int toolCount;
+}
+
 /// 请求流工厂(便于测试注入假网关)。
 typedef StreamFn = Stream<LlmEvent> Function(LlmRequest request);
 
@@ -344,6 +351,19 @@ class AgentLoop {
       }
 
       messages.add(ChatMessage(role: ChatRole.tool, toolResults: results));
+      // 本轮(一次思考 + 本轮所有工具调用)结束 → 新开展示块,避免无限堆叠。
+      if (results.isNotEmpty) {
+        yield AgentBlockBreak(turn: turn, toolCount: results.length);
+      }
+      // 硬上限:连续工具调用轮次过多时提前收尾,防止"一直调工具"。
+      if (turn >= maxTurns - 1 && results.isNotEmpty) {
+        yield AgentFailed(
+          messages: messages,
+          message: '本轮已连续执行 $turn 次工具调用,达到安全上限,已自动停止。'
+              '请把任务拆小,或检查工具是否持续返回错误(如环境未安装)。',
+        );
+        return;
+      }
       // 继续下一轮,让模型看到工具结果。
     }
 

@@ -7,8 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
 import '../../agent/context.dart';
-import '../../agent/permissions.dart';
 import '../../agent/workspace.dart';
+import '../../agent/permissions.dart';
 import '../../design/tokens.dart';
 import '../../llm/protocol.dart';
 import '../../features/chat/chat_controller.dart';
@@ -591,6 +591,25 @@ class _MessageList extends StatelessWidget {
           );
         }
         final m = messages[i];
+        if (m.role == ChatRole.system) {
+          // 过程块分隔:每轮思考+工具调用后重新起一块。
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              children: [
+                Expanded(child: Divider(color: p.divider, height: 1)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Text(
+                    m.content,
+                    style: TextStyle(fontSize: 10, color: p.textTertiary),
+                  ),
+                ),
+                Expanded(child: Divider(color: p.divider, height: 1)),
+              ],
+            ),
+          );
+        }
         if (m.role == ChatRole.user) {
           return GestureDetector(
             onLongPress: () =>
@@ -1275,6 +1294,58 @@ class _ComposerState extends ConsumerState<_Composer> {
                 onTap: () {
                   Navigator.pop(sheetContext);
                   _pickAndAttach(images: false);
+                },
+              ),
+              const Divider(),
+              FutureBuilder<List<WorkspaceInfo>>(
+                future: Workspace.list(),
+                builder: (context, snap) {
+                  final list = snap.data ?? const <WorkspaceInfo>[];
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 4),
+                        child: Text('选择工作区(附加到对话)',
+                            style: TextStyle(
+                                fontSize: 12, color: p.textTertiary)),
+                      ),
+                      if (list.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text('暂无工作区,请到 设置 → 沙盒 新建',
+                              style: TextStyle(
+                                  fontSize: 12, color: p.textTertiary)),
+                        )
+                      else
+                        for (final w in list)
+                          ListTile(
+                            dense: true,
+                            leading: Icon(Icons.folder_outlined,
+                                size: 18, color: p.textSecondary),
+                            title: Text(w.name,
+                                style: TextStyle(
+                                    fontSize: 13, color: p.textPrimary)),
+                            subtitle: Text(w.path,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 10, color: p.textTertiary)),
+                            onTap: () {
+                              Navigator.pop(sheetContext);
+                              setState(() {
+                                _attachments.add(_Attachment(
+                                  name: '工作区:${w.name}',
+                                  path: w.path,
+                                  isImage: false,
+                                ));
+                              });
+                            },
+                          ),
+                    ],
+                  );
                 },
               ),
             ],
