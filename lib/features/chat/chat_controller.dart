@@ -19,11 +19,13 @@ import '../../agent/tools/task_tools.dart';
 import '../../agent/tools/tool.dart';
 import '../../agent/tools/web_tools.dart';
 import '../../agent/workspace.dart';
+import '../../design/tokens.dart';
 import '../../linux_env/linux_env_manager.dart';
 import '../../llm/llm_gateway.dart';
 import '../../llm/provider_catalog.dart';
 import '../../llm/provider_config.dart';
 import '../../llm/protocol.dart';
+import '../../plugins/plugin_manager.dart';
 import '../settings/settings_controller.dart';
 import '../sessions/session_store.dart';
 
@@ -486,13 +488,20 @@ class ChatController extends Notifier<ChatState> {
     };
   }
 
-  /// 每会话一次性注册 MCP 工具。
+  /// 每会话一次性注册 MCP 工具与插件脚本工具。
   Future<void> _ensureMcpTools(ToolRegistry registry, String root) async {
-    if (registry.mcpLoaded) return;
-    registry.mcpLoaded = true;
-    try {
-      await registerMcpTools(registry, root);
-    } catch (_) {}
+    if (!registry.mcpLoaded) {
+      registry.mcpLoaded = true;
+      try {
+        await registerMcpTools(registry, root);
+      } catch (_) {}
+    }
+    if (!registry.pluginToolsLoaded) {
+      registry.pluginToolsLoaded = true;
+      try {
+        PluginManager.instance.registerScriptTools(registry);
+      } catch (_) {}
+    }
   }
 
   // ---------- 权限审批桥 ----------
@@ -543,6 +552,13 @@ class ChatController extends Notifier<ChatState> {
       case 'plugins':
         _notice('插件市场位于:设置 → 插件(GitHub oxy-* 仓库)。');
       default:
+        // 先查插件命令,再查工作区自定义命令。
+        final pluginTemplate =
+            PluginManager.instance.customCommands[name];
+        if (pluginTemplate != null) {
+          await send(pluginTemplate.replaceAll(r'$ARGUMENTS', args));
+          return;
+        }
         final template = await _loadCustomCommand(name);
         if (template == null) {
           _notice('未知命令 /$name。输入 /help 查看可用命令。');
@@ -673,6 +689,12 @@ class ChatController extends Notifier<ChatState> {
       buf.writeln();
       buf.writeln('## 可用技能(Skills)');
       buf.writeln(skills);
+    }
+    final pluginPrompt = OxyThemeOverrides.promptAdditions.toString();
+    if (pluginPrompt.trim().isNotEmpty) {
+      buf.writeln();
+      buf.writeln('## 插件补充约定');
+      buf.writeln(pluginPrompt);
     }
     return buf.toString();
   }

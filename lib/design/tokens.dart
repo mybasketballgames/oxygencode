@@ -57,6 +57,25 @@ class OxyColors {
   static const Color warning = Color(0xFFF97316);
 }
 
+/// 运行时主题覆盖(插件系统写入;UI 层读取)。
+class OxyThemeOverrides {
+  OxyThemeOverrides._();
+
+  /// 插件覆盖的品牌色(ARGB),null 表示使用默认。
+  static int? brandColor;
+
+  /// 插件覆盖的首页问候语。
+  static String? greeting;
+
+  /// 插件附加的系统提示词段。
+  static final StringBuffer promptAdditions = StringBuffer();
+
+  /// 生效的品牌色。
+  static Color get brand => brandColor == null
+      ? OxyColors.brand
+      : Color(brandColor!);
+}
+
 /// 语义化配色面板:UI 层只通过 [OxyPalette] 取色,禁止直接裸写颜色。
 class OxyPalette {
   const OxyPalette({
@@ -95,7 +114,7 @@ class OxyPalette {
   final Color danger;
   final Color warning;
 
-  static const OxyPalette light = OxyPalette(
+  static OxyPalette get light => OxyPalette(
     canvas: OxyColors.lightCanvas,
     surface1: OxyColors.lightSurface1,
     surface2: OxyColors.lightSurface2,
@@ -105,7 +124,7 @@ class OxyPalette {
     textPrimary: OxyColors.lightTextPrimary,
     textSecondary: OxyColors.lightTextSecondary,
     textTertiary: OxyColors.lightTextTertiary,
-    brand: OxyColors.brand,
+    brand: OxyThemeOverrides.brand,
     onBrand: Colors.white,
     userBubble: OxyColors.brandSoftLight,
     userBubbleText: OxyColors.lightTextPrimary,
@@ -114,7 +133,7 @@ class OxyPalette {
     warning: OxyColors.warning,
   );
 
-  static const OxyPalette dark = OxyPalette(
+  static OxyPalette get dark => OxyPalette(
     canvas: OxyColors.darkCanvas,
     surface1: OxyColors.darkSurface1,
     surface2: OxyColors.darkSurface2,
@@ -124,7 +143,7 @@ class OxyPalette {
     textPrimary: OxyColors.darkTextPrimary,
     textSecondary: OxyColors.darkTextSecondary,
     textTertiary: OxyColors.darkTextTertiary,
-    brand: OxyColors.brand,
+    brand: OxyThemeOverrides.brand,
     onBrand: Colors.white,
     userBubble: OxyColors.brandSoftDark,
     userBubbleText: OxyColors.darkTextPrimary,

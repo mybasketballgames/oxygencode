@@ -37,6 +37,9 @@ class ToolRegistry {
   /// MCP 工具是否已注册(每会话一次)。
   bool mcpLoaded = false;
 
+  /// 插件脚本工具是否已注册(每会话一次)。
+  bool pluginToolsLoaded = false;
+
   /// 全部工具(只读视图)。
   List<Tool> get tools => List.unmodifiable(_tools);
 

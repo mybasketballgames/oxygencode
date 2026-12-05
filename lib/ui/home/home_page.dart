@@ -8,6 +8,7 @@ import '../../llm/protocol.dart';
 import '../../features/chat/chat_controller.dart';
 import '../../features/settings/settings_controller.dart';
 import '../../features/settings/settings_page.dart';
+import '../../plugins/plugin_manager.dart' show effectiveGreeting;
 
 /// 应用主页:DeepSeek 风格的智能体会话界面。
 class HomePage extends ConsumerStatefulWidget {
@@ -419,7 +420,7 @@ class _EmptyGreeting extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '有什么可以帮您?',
+            effectiveGreeting() ?? '有什么可以帮您?',
             style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w600,

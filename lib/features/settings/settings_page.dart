@@ -5,6 +5,7 @@ import '../../design/tokens.dart';
 import '../../llm/llm_gateway.dart';
 import '../../llm/provider_catalog.dart';
 import '../../llm/provider_config.dart';
+import '../plugins/plugins_page.dart';
 import '../terminal/terminal_page.dart';
 import 'env_page.dart';
 import 'settings_controller.dart';
@@ -47,6 +48,15 @@ class SettingsPage extends ConsumerWidget {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const TerminalPage()),
+            ),
+          ),
+          _NavTile(
+            icon: Icons.extension,
+            title: '插件',
+            subtitle: 'GitHub oxy-* 仓库:换肤、加工具、加命令',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const PluginsPage()),
             ),
           ),
           const SizedBox(height: 8),
