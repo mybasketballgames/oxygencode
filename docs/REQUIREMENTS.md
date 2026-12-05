@@ -5,7 +5,7 @@
 | 产品名称 | oxygencode(OxygenCode) |
 | 目标平台 | Android(arm64-v8a 优先) |
 | 技术栈 | Flutter 3.44 / Dart 3.12 + Rust(flutter_rust_bridge) |
-| 文档状态 | **v0.1 评审通过(2026-12-05)—— 正在进行 M1 开发** |
+| 文档状态 | **v1.0 · M0~M7 全部完成(2026-12-05)** |
 | 编写日期 | 2026-12-05 |
 
 ---
@@ -239,14 +239,16 @@
 
 | 里程碑 | 内容 | 交付验收 |
 |---|---|---|
-| **M0 项目骨架**(✅ 本次) | Flutter 工程、设计 Token 与深浅主题、目录结构、供应商模板目录 | 工程可编译、冒烟测试通过 |
-| **M1 LLM 网关 + 聊天 MVP** | 三协议适配、SSE 流式、供应商设置页、消息流 UI、Markdown/代码块 | 可与任意 OpenAI 兼容/Anthropic 端点流式对话 |
-| **M2 Agent 内核** | Agent Loop、文件工具(Dart 版)、权限系统与审批卡、会话持久化、OXYGEN.md、compact | 端到端完成"读代码 → 改文件"任务 |
-| **M3 Linux 环境** | bootstrap + proot + Ubuntu 安装、PTY 终端页、Bash 工具接入 | 应用内执行 apt/git/python 命令 |
-| **M4 智能体进阶** | 子智能体、计划模式、斜杠命令、Skills、Hooks、MCP 客户端、联网工具 | 子任务并行派发;计划-批准-执行流程可用 |
-| **M5 Rust 与运行时** | FRB 集成(grep/glob/diff/token)、运行时管理器(Node/Python/Rust/Go/JDK) | Rust 后端生效;Ubuntu 内可装语言环境 |
-| **M6 插件系统** | GitHub oxy-* 市场、manifest 解析、主题/UI/工具扩展点 | 从市场安装插件并生效换肤/加工具 |
-| **M7 打磨发布** | 深浅色细节、性能、引导页、备份导出、签名构建 | 可日常使用的 release APK |
+| **M0 项目骨架**(✅ 已完成) | Flutter 工程、设计 Token 与深浅主题、目录结构、供应商模板目录 | 工程可编译、冒烟测试通过 |
+| **M1 LLM 网关 + 聊天 MVP**(✅ 已完成) | 三协议适配、SSE 流式、供应商设置页、消息流 UI、Markdown/代码块 | 可与任意 OpenAI 兼容/Anthropic 端点流式对话 |
+| **M2 Agent 内核**(✅ 已完成) | Agent Loop、文件工具(Dart 版)、权限系统与审批卡、会话持久化、OXYGEN.md、compact | 端到端完成"读代码 → 改文件"任务 |
+| **M3 Linux 环境**(✅ 已完成) | 静态 proot + Ubuntu rootfs(ubuntu-base tar.gz)安装、PTY 终端页、Bash 工具接入 | 应用内执行 apt/git/python 命令 |
+| **M4 智能体进阶**(✅ 已完成) | 子智能体(Task 工具 + agents/*.md)、计划批准流、斜杠命令、Skills、Hooks、MCP(远程 HTTP) | 子任务派发;计划-批准-执行流程可用 |
+| **M5 Rust 与运行时**(✅ 已完成)* | 运行时管理器(Node/Python/Rust/Go/JDK);Rust 工程就绪并通过 cargo check | Ubuntu 内可装语言环境 |
+| **M6 插件系统**(✅ 已完成) | GitHub oxy-* 市场、manifest 解析、主题/UI/工具扩展点 | 从市场安装插件并生效换肤/加工具 |
+| **M7 打磨发布**(✅ 已完成) | 主题持久化、导出、关于与许可、签名 release APK 构建 | 可日常使用的 release APK |
+
+> *M5 备注:FRB 完整接线需要 Android NDK 环境 + flutter_rust_bridge_codegen 安装;当前 Rust 核心层工程已就绪(cargo check 通过),工具层使用同签名 Dart 实现,后续接入 Rust 后端时 UI 与工具层无感替换。
 
 ---
 

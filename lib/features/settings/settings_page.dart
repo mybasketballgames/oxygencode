@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app.dart';
 import '../../design/tokens.dart';
 import '../../llm/llm_gateway.dart';
 import '../../llm/provider_catalog.dart';
 import '../../llm/provider_config.dart';
+import '../chat/chat_controller.dart';
 import '../plugins/plugins_page.dart';
 import '../terminal/terminal_page.dart';
 import 'env_page.dart';
 import 'settings_controller.dart';
 
-/// 设置页:Linux 环境 / 终端 / 模型供应商配置管理。
+/// 设置页:外观 / Linux 环境 / 终端 / 插件 / 模型供应商 / 数据 / 关于。
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
@@ -18,6 +20,7 @@ class SettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final configs = ref.watch(providerConfigListProvider);
     final activeId = ref.watch(activeConfigIdProvider);
+    final themeMode = ref.watch(themeModeProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
@@ -31,6 +34,9 @@ class SettingsPage extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
         children: [
+          _SectionTitle('外观'),
+          _ThemeModeCard(mode: themeMode, p: OxyPalette.of(context)),
+          const SizedBox(height: 8),
           _SectionTitle('环境'),
           _NavTile(
             icon: Icons.cloud_download_outlined,
@@ -67,6 +73,36 @@ class SettingsPage extends ConsumerWidget {
             for (final c in configs)
               _ConfigCard(config: c, isActive: c.id == activeId),
           ],
+          const SizedBox(height: 8),
+          _SectionTitle('数据与关于'),
+          _NavTile(
+            icon: Icons.ios_share,
+            title: '导出当前会话',
+            subtitle: '保存为 Markdown 到应用导出目录',
+            onTap: () async {
+              final path = await ref
+                  .read(chatControllerProvider.notifier)
+                  .exportCurrent();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(path == null
+                    ? '当前会话为空或导出失败'
+                    : '已导出到:$path'),
+              ));
+            },
+          ),
+          _NavTile(
+            icon: Icons.info_outline,
+            title: '关于 OxygenCode',
+            subtitle: '版本 1.0.0 · 开源许可',
+            onTap: () => showAboutDialog(
+              context: context,
+              applicationName: 'OxygenCode',
+              applicationVersion: '1.0.0 (M7)',
+              applicationLegalese:
+                  '手机端 AI 编程智能体客户端。\nDeepSeek 风格 UI 仅作风格参考,无商标关联;\n内置开源组件的许可声明见「查看开源许可」。',
+            ),
+          ),
         ],
       ),
     );
@@ -180,6 +216,56 @@ Future<void> showProviderEditor(
     } else {
       await ref.read(providerConfigListProvider.notifier).update(updated);
     }
+  }
+}
+
+/// 主题模式选择卡。
+class _ThemeModeCard extends StatelessWidget {
+  const _ThemeModeCard({required this.mode, required this.p});
+
+  final ThemeMode mode;
+  final OxyPalette p;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: p.surface1,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.divider),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.palette_outlined, size: 18, color: p.brand),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('主题',
+                style: TextStyle(fontSize: 14, color: p.textPrimary)),
+          ),
+          SegmentedButton<ThemeMode>(
+            style: SegmentedButton.styleFrom(
+              selectedBackgroundColor: p.brand,
+              selectedForegroundColor: Colors.white,
+            ),
+            segments: const [
+              ButtonSegment(value: ThemeMode.system, label: Text('跟随系统')),
+              ButtonSegment(value: ThemeMode.light, label: Text('浅色')),
+              ButtonSegment(value: ThemeMode.dark, label: Text('深色')),
+            ],
+            selected: {mode},
+            onSelectionChanged: (selection) {
+              if (selection.isNotEmpty) {
+                // 通过 Provider 容器根直接取 notifier 设置。
+                ProviderScope.containerOf(context, listen: false)
+                    .read(themeModeProvider.notifier)
+                    .set(selection.first);
+              }
+            },
+          ),
+        ],
+      ),
+    );
   }
 }
 

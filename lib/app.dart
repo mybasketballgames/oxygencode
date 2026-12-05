@@ -1,15 +1,35 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'design/theme.dart';
 import 'ui/home/home_page.dart';
 
-/// 主题模式(跟随系统 / 浅色 / 深色)。设置页接入后持久化。
+/// 主题模式(跟随系统 / 浅色 / 深色),持久化到本地。
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
-  ThemeMode build() => ThemeMode.system;
+  ThemeMode build() {
+    Future.microtask(() => _load());
+    return ThemeMode.system;
+  }
 
-  void set(ThemeMode mode) => state = mode;
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getString('oxy.themeMode');
+      if (v == 'light') {
+        state = ThemeMode.light;
+      } else if (v == 'dark') {
+        state = ThemeMode.dark;
+      }
+    } catch (_) {}
+  }
+
+  void set(ThemeMode mode) {
+    state = mode;
+    SharedPreferences.getInstance()
+        .then((p) => p.setString('oxy.themeMode', mode.name));
+  }
 }
 
 final themeModeProvider =
