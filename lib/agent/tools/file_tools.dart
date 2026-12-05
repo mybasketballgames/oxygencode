@@ -32,7 +32,12 @@ class ReadTool extends Tool {
     Map<String, dynamic> args,
     AgentServices services,
   ) async {
-    final path = services.workspace.resolve(args['file_path'] as String? ?? '');
+    final filePathArg = args['file_path'] as String?;
+    if (filePathArg == null || filePathArg.trim().isEmpty) {
+      return ToolResult.error(
+          '缺少必填参数 "file_path"(字符串)。本次收到的参数键:${args.isEmpty ? "(空)" : args.keys.join(", ")}。参数名必须精确为 file_path。');
+    }
+    final path = services.workspace.resolve(filePathArg);
     if (path == null) {
       return ToolResult.error('路径越界:只能访问工作区内的文件。');
     }
@@ -86,11 +91,16 @@ class WriteTool extends Tool {
     Map<String, dynamic> args,
     AgentServices services,
   ) async {
-    final path = services.workspace.resolve(args['file_path'] as String? ?? '');
+    final filePathArg = args['file_path'] as String?;
+    if (filePathArg == null || filePathArg.trim().isEmpty) {
+      return ToolResult.error(
+          '缺少必填参数 "file_path"。本次收到的参数键:${args.isEmpty ? "(空)" : args.keys.join(", ")}。');
+    }
+    final path = services.workspace.resolve(filePathArg);
     if (path == null) {
       return ToolResult.error('路径越界:只能写入工作区内的文件。');
     }
-    final content = args['content'] as String? ?? '';
+    final content = args['content'] as String?;
     try {
       final file = File(path);
       final existed = file.existsSync();
@@ -103,9 +113,9 @@ class WriteTool extends Tool {
         await file.copy('${backupDir.path}/$name.$stamp.bak');
       }
       file.parent.createSync(recursive: true);
-      await file.writeAsString(content);
+      await file.writeAsString(content ?? '');
       return ToolResult(
-        '${existed ? "已覆盖(原内容已备份)" : "已创建"}:${services.workspace.display(path)}(${content.length} 字符)',
+        '${existed ? "已覆盖(原内容已备份)" : "已创建"}:${services.workspace.display(path)}(${(content ?? '').length} 字符)',
       );
     } catch (e) {
       return ToolResult.error('写入失败:$e');
@@ -138,13 +148,21 @@ class EditTool extends Tool {
     Map<String, dynamic> args,
     AgentServices services,
   ) async {
-    final path = services.workspace.resolve(args['file_path'] as String? ?? '');
+    final filePathArg = args['file_path'] as String?;
+    if (filePathArg == null || filePathArg.trim().isEmpty) {
+      return ToolResult.error(
+          '缺少必填参数 "file_path"。本次收到的参数键:${args.isEmpty ? "(空)" : args.keys.join(", ")}。');
+    }
+    final path = services.workspace.resolve(filePathArg);
     if (path == null) {
       return ToolResult.error('路径越界:只能编辑工作区内的文件。');
     }
     final oldStr = args['old_string'] as String? ?? '';
     final newStr = args['new_string'] as String? ?? '';
     final replaceAll = args['replace_all'] as bool? ?? false;
+    if (oldStr.isEmpty) {
+      return ToolResult.error('缺少必填参数 "old_string"(要与文件中原文唯一匹配的字符串)。');
+    }
     final file = File(path);
     if (!file.existsSync()) {
       return ToolResult.error('文件不存在:${services.workspace.display(path)}');

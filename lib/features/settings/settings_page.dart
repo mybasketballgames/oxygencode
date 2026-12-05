@@ -219,7 +219,7 @@ Future<void> showProviderEditor(
   }
 }
 
-/// 主题模式选择卡。
+/// 主题模式选择卡(纵排 + Wrap,避免小屏溢出)。
 class _ThemeModeCard extends StatelessWidget {
   const _ThemeModeCard({required this.mode, required this.p});
 
@@ -228,40 +228,53 @@ class _ThemeModeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Widget chip(ThemeMode value, String label) {
+      final selected = mode == value;
+      return ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        showCheckmark: false,
+        selectedColor: p.brand,
+        backgroundColor: p.surface2,
+        labelStyle: TextStyle(
+          fontSize: 12,
+          color: selected ? Colors.white : p.textSecondary,
+        ),
+        onSelected: (_) {
+          ProviderScope.containerOf(context, listen: false)
+              .read(themeModeProvider.notifier)
+              .set(value);
+        },
+      );
+    }
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: p.surface1,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: p.divider),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.palette_outlined, size: 18, color: p.brand),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text('主题',
-                style: TextStyle(fontSize: 14, color: p.textPrimary)),
-          ),
-          SegmentedButton<ThemeMode>(
-            style: SegmentedButton.styleFrom(
-              selectedBackgroundColor: p.brand,
-              selectedForegroundColor: Colors.white,
-            ),
-            segments: const [
-              ButtonSegment(value: ThemeMode.system, label: Text('跟随系统')),
-              ButtonSegment(value: ThemeMode.light, label: Text('浅色')),
-              ButtonSegment(value: ThemeMode.dark, label: Text('深色')),
+          Row(
+            children: [
+              Icon(Icons.palette_outlined, size: 16, color: p.brand),
+              const SizedBox(width: 8),
+              Text('主题',
+                  style: TextStyle(fontSize: 13, color: p.textPrimary)),
             ],
-            selected: {mode},
-            onSelectionChanged: (selection) {
-              if (selection.isNotEmpty) {
-                // 通过 Provider 容器根直接取 notifier 设置。
-                ProviderScope.containerOf(context, listen: false)
-                    .read(themeModeProvider.notifier)
-                    .set(selection.first);
-              }
-            },
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              chip(ThemeMode.system, '跟随系统'),
+              chip(ThemeMode.light, '浅色'),
+              chip(ThemeMode.dark, '深色'),
+            ],
           ),
         ],
       ),

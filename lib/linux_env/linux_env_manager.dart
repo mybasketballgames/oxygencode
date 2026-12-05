@@ -40,21 +40,25 @@ enum LinuxEnvPhase {
       };
 }
 
-/// 下载源配置。
+/// 下载源配置(多候选自动探测,国内镜像优先)。
 class LinuxEnvSources {
   const LinuxEnvSources();
 
-  /// proot 静态构建(aarch64)。可替换为任意镜像。
-  static const kDefaultProotUrl =
-      'https://github.com/proot-me/proot/releases/download/v5.3.0/proot-v5.3.0-aarch64-static';
+  /// Ubuntu 24.04 rootfs(arm64)候选源,按序探测,首个可用者胜出。
+  /// 注意:文件名以 ubuntu-base-24.04.3 为准(24.04.2 不存在,曾导致 404)。
+  static const List<String> rootfsCandidates = [
+    'https://mirrors.ustc.edu.cn/ubuntu-cdimage/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz',
+    'https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz',
+    'https://mirror.nju.edu.cn/ubuntu-cdimage/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz',
+    'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz',
+  ];
 
-  /// Ubuntu 24.04 base rootfs(arm64,tar.gz)。清华镜像:
-  /// https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.2-base-arm64.tar.gz
-  static const kDefaultRootfsUrl =
-      'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.2-base-arm64.tar.gz';
-
-  static const kMirrorRootfsUrl =
-      'https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.2-base-arm64.tar.gz';
+  /// proot 静态构建(aarch64)候选源。
+  static const List<String> prootCandidates = [
+    'https://github.com/proot-me/proot/releases/download/v5.3.0/proot-v5.3.0-aarch64-static',
+    'https://gh-proxy.com/https://github.com/proot-me/proot/releases/download/v5.3.0/proot-v5.3.0-aarch64-static',
+    'https://ghfast.top/https://github.com/proot-me/proot/releases/download/v5.3.0/proot-v5.3.0-aarch64-static',
+  ];
 }
 
 /// 环境状态快照。
@@ -161,20 +165,18 @@ class LinuxEnvManager {
   Future<String> prootUrl() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      return prefs.getString(_prefKeyProotUrl) ??
-          LinuxEnvSources.kDefaultProotUrl;
+      return prefs.getString(_prefKeyProotUrl) ?? '';
     } catch (_) {
-      return LinuxEnvSources.kDefaultProotUrl;
+      return '';
     }
   }
 
   Future<String> rootfsUrl() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      return prefs.getString(_prefKeyRootfsUrl) ??
-          LinuxEnvSources.kDefaultRootfsUrl;
+      return prefs.getString(_prefKeyRootfsUrl) ?? '';
     } catch (_) {
-      return LinuxEnvSources.kDefaultRootfsUrl;
+      return '';
     }
   }
 
@@ -188,26 +190,76 @@ class LinuxEnvManager {
     } catch (_) {}
   }
 
-  /// 安装完整环境(下载 proot + rootfs、解压、写 DNS)。
+  /// 探测候选源:HEAD 请求,返回首个可用的 URL;全部失败返回 null。
+  Future<String?> _probe(List<String> candidates, String label) async {
+    _dio ??= Dio(BaseOptions(
+      sendTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 15),
+      validateStatus: (s) => s != null && s < 400,
+    ));
+    final tried = <String>[];
+    for (final url in candidates) {
+      try {
+        _set(_state.copyWith(detail: '探测$label镜像:$url'));
+        await _dio!.head(url);
+        return url;
+      } catch (_) {
+        tried.add(url);
+      }
+    }
+    _set(_state.copyWith(
+        detail: '全部镜像探测失败:\n${tried.join('\n')}'));
+    return null;
+  }
+
+  /// 安装完整环境(自动选镜像 → 下载 proot + rootfs → 解压 → 写 DNS)。
   Future<bool> install() async {
     try {
       _set(const LinuxEnvState(
-          phase: LinuxEnvPhase.downloadingProot, detail: '开始下载 proot'));
+          phase: LinuxEnvPhase.downloadingProot, detail: '正在选择下载镜像…'));
       final base = await baseDir();
       final binDir = Directory('$base/linux/bin');
       await binDir.create(recursive: true);
       final prootFile = File(await prootPath());
 
-      await _download(await prootUrl(), prootFile);
+      // 自动探测可用镜像(用户手动设置的源优先)。
+      final prootCandidates = [await prootUrl(), ...LinuxEnvSources.prootCandidates]
+          .where((u) => u.isNotEmpty)
+          .toList();
+      final prootPick = await _probe(prootCandidates, 'proot');
+      if (prootPick == null) {
+        _set(LinuxEnvState(
+            phase: LinuxEnvPhase.failed,
+            error: 'proot 下载源全部不可用,请检查网络后在设置中更换下载源重试'));
+        return false;
+      }
+
+      _set(_state.copyWith(
+          phase: LinuxEnvPhase.downloadingProot,
+          progress: 0,
+          detail: '开始下载 proot'));
+      await _download(prootPick, prootFile);
       // 确保可执行(targetSdk 28 下允许 exec 应用私有目录)。
       await Process.run('/system/bin/chmod', ['700', prootFile.path]);
+
+      final rootfsCandidates = [
+        if ((await rootfsUrl()).isNotEmpty) await rootfsUrl(),
+        ...LinuxEnvSources.rootfsCandidates,
+      ];
+      final rootfsPick = await _probe(rootfsCandidates, 'rootfs');
+      if (rootfsPick == null) {
+        _set(LinuxEnvState(
+            phase: LinuxEnvPhase.failed,
+            error: 'Ubuntu rootfs 下载源全部不可用,请检查网络或在设置中更换下载源重试'));
+        return false;
+      }
 
       _set(_state.copyWith(
           phase: LinuxEnvPhase.downloadingRootfs,
           progress: 0,
           detail: '开始下载 Ubuntu rootfs'));
       final rootfsTar = File('$base/linux/rootfs.tar.gz');
-      await _download(await rootfsUrl(), rootfsTar);
+      await _download(rootfsPick, rootfsTar);
 
       _set(_state.copyWith(
           phase: LinuxEnvPhase.extracting,

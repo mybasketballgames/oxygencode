@@ -248,7 +248,8 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   void _showSessionsDrawer(BuildContext context) {
     final p = OxyPalette.of(context);
-    final sessions = ref.watch(sessionsListProvider);
+    // 打开时刷新一次列表。
+    ref.read(sessionsListProvider.notifier).reload();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -280,52 +281,57 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ],
                 ),
               ),
+              // 用 Consumer 让列表随 sessionsListProvider 响应式刷新。
               Expanded(
-                child: sessions.isEmpty
-                    ? Center(
-                        child: Text('暂无历史会话',
-                            style: TextStyle(
-                                fontSize: 13, color: p.textTertiary)),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        itemCount: sessions.length,
-                        itemBuilder: (context, i) {
-                          final s = sessions[i];
-                          return ListTile(
-                            dense: true,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12)),
-                            leading: Icon(Icons.chat_bubble_outline,
-                                size: 18, color: p.textTertiary),
-                            title: Text(
-                              s.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 14, color: p.textPrimary),
-                            ),
-                            subtitle: Text(
-                              '${s.messageCount} 条消息 · ${_fmtTime(s.updatedAt)}',
-                              style: TextStyle(
-                                  fontSize: 11, color: p.textTertiary),
-                            ),
-                            trailing: IconButton(
-                              icon: Icon(Icons.delete_outline,
-                                  size: 18, color: p.textTertiary),
-                              onPressed: () => ref
-                                  .read(sessionsListProvider.notifier)
-                                  .remove(s.id),
-                            ),
-                            onTap: () {
-                              Navigator.pop(sheetContext);
-                              ref
-                                  .read(chatControllerProvider.notifier)
-                                  .loadSession(s.id);
-                            },
-                          );
+                child: Consumer(builder: (context, sheetRef, _) {
+                  final sessions = sheetRef.watch(sessionsListProvider);
+                  if (sessions.isEmpty) {
+                    return Center(
+                      child: Text('暂无历史会话',
+                          style: TextStyle(
+                              fontSize: 13, color: p.textTertiary)),
+                    );
+                  }
+                  return ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    itemCount: sessions.length,
+                    itemBuilder: (context, i) {
+                      final s = sessions[i];
+                      return ListTile(
+                        dense: true,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                        leading: Icon(Icons.chat_bubble_outline,
+                            size: 18, color: p.textTertiary),
+                        title: Text(
+                          s.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 14, color: p.textPrimary),
+                        ),
+                        subtitle: Text(
+                          '${s.messageCount} 条消息 · ${_fmtTime(s.updatedAt)}',
+                          style: TextStyle(
+                              fontSize: 11, color: p.textTertiary),
+                        ),
+                        trailing: IconButton(
+                          icon: Icon(Icons.delete_outline,
+                              size: 18, color: p.textTertiary),
+                          onPressed: () => sheetRef
+                              .read(sessionsListProvider.notifier)
+                              .remove(s.id),
+                        ),
+                        onTap: () {
+                          Navigator.pop(sheetContext);
+                          ref
+                              .read(chatControllerProvider.notifier)
+                              .loadSession(s.id);
                         },
-                      ),
+                      );
+                    },
+                  );
+                }),
               ),
             ],
           ),
@@ -804,10 +810,15 @@ class _ComposerState extends ConsumerState<_Composer> {
     final chat = ref.watch(chatControllerProvider);
     final streaming = chat.status == ChatStatus.streaming;
     final compacting = chat.status == ChatStatus.compacting;
-    final deepThink = ref.watch(deepThinkProvider);
+    final thinkingLevel = ref.watch(thinkingLevelProvider);
+    final webSearch = ref.watch(webSearchEnabledProvider);
+    final contextLimit = ref.watch(contextLimitProvider);
     final planMode = ref.watch(permissionModeProvider) == PermissionMode.plan;
     final busy = streaming || compacting;
     final hasText = _textCtrl.text.trim().isNotEmpty;
+    final thinkingLabel = thinkingLevel == 0
+        ? '深度思考'
+        : '思考·${ThinkingLevelNotifier.labels[thinkingLevel]}';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -815,16 +826,18 @@ class _ComposerState extends ConsumerState<_Composer> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          // 模式胶囊行(Wrap 防小屏溢出)。
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
               _ModeCapsule(
                 icon: Icons.psychology_outlined,
-                label: '深度思考',
-                active: deepThink,
+                label: thinkingLabel,
+                active: thinkingLevel > 0,
                 p: p,
-                onTap: () => ref.read(deepThinkProvider.notifier).toggle(),
+                onTap: () => _showThinkingSheet(),
               ),
-              const SizedBox(width: 8),
               _ModeCapsule(
                 icon: Icons.article_outlined,
                 label: planMode ? '计划模式·开' : '计划模式',
@@ -833,14 +846,20 @@ class _ComposerState extends ConsumerState<_Composer> {
                 onTap: () =>
                     ref.read(permissionModeProvider.notifier).togglePlan(),
               ),
-              const SizedBox(width: 8),
               _ModeCapsule(
                 icon: Icons.travel_explore,
                 label: '联网搜索',
-                active: false,
-                enabled: false,
+                active: webSearch,
                 p: p,
-                onTap: () {},
+                onTap: () =>
+                    ref.read(webSearchEnabledProvider.notifier).toggle(),
+              ),
+              _ModeCapsule(
+                icon: Icons.memory,
+                label: '上下文 ${ContextLimitNotifier.labelOf(contextLimit)}',
+                active: contextLimit > 32000,
+                p: p,
+                onTap: () => _showContextLimitSheet(),
               ),
             ],
           ),
@@ -883,6 +902,110 @@ class _ComposerState extends ConsumerState<_Composer> {
     _textCtrl.clear();
     setState(() {});
   }
+
+  /// 思考强度选择弹层。
+  void _showThinkingSheet() {
+    final p = OxyPalette.of(context);
+    final current = ref.read(thinkingLevelProvider);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('思考强度',
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary)),
+              const SizedBox(height: 4),
+              Text(
+                '对支持思考的模型生效(如 Claude 扩展思考);其他厂商模型由模型自行决定。',
+                style: TextStyle(fontSize: 11, color: p.textTertiary),
+              ),
+              const SizedBox(height: 12),
+              for (var i = 0; i < 4; i++)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    i == 0
+                        ? Icons.do_not_disturb_outlined
+                        : Icons.psychology_outlined,
+                    size: 18,
+                    color: i == current ? p.brand : p.textTertiary,
+                  ),
+                  title: Text(
+                    i == 0
+                        ? '关闭'
+                        : '${ThinkingLevelNotifier.labels[i]}(约 ${ThinkingLevelNotifier.budgets[i]} tokens)',
+                    style: TextStyle(fontSize: 14, color: p.textPrimary),
+                  ),
+                  trailing: i == current
+                      ? Icon(Icons.check, size: 18, color: p.brand)
+                      : null,
+                  onTap: () {
+                    ref.read(thinkingLevelProvider.notifier).set(i);
+                    Navigator.pop(sheetContext);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 上下文额度选择弹层。
+  void _showContextLimitSheet() {
+    final p = OxyPalette.of(context);
+    final current = ref.read(contextLimitProvider);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('上下文额度(自动压缩阈值)',
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary)),
+              const SizedBox(height: 4),
+              Text(
+                '对话超过该 token 数时自动把历史压缩为摘要。额度越大单次可读内容越多,也更消耗模型额度。',
+                style: TextStyle(fontSize: 11, color: p.textTertiary),
+              ),
+              const SizedBox(height: 12),
+              for (final option in ContextLimitNotifier.options)
+                ListTile(
+                  dense: true,
+                  leading: Icon(Icons.memory,
+                      size: 18,
+                      color: option == current ? p.brand : p.textTertiary),
+                  title: Text(
+                    '${ContextLimitNotifier.labelOf(option)} tokens',
+                    style: TextStyle(fontSize: 14, color: p.textPrimary),
+                  ),
+                  trailing: option == current
+                      ? Icon(Icons.check, size: 18, color: p.brand)
+                      : null,
+                  onTap: () {
+                    ref.read(contextLimitProvider.notifier).set(option);
+                    Navigator.pop(sheetContext);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 模式胶囊。
@@ -893,22 +1016,19 @@ class _ModeCapsule extends StatelessWidget {
     required this.active,
     required this.p,
     required this.onTap,
-    this.enabled = true,
   });
 
   final IconData icon;
   final String label;
   final bool active;
-  final bool enabled;
   final OxyPalette p;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final activeColor = enabled ? p.brand : p.textTertiary;
     return InkWell(
       borderRadius: BorderRadius.circular(16),
-      onTap: enabled ? onTap : null,
+      onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
@@ -923,13 +1043,13 @@ class _ModeCapsule extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: active ? activeColor : p.textTertiary),
+            Icon(icon, size: 14, color: active ? p.brand : p.textTertiary),
             const SizedBox(width: 5),
             Text(
               label,
               style: TextStyle(
                 fontSize: 12,
-                color: active ? activeColor : p.textTertiary,
+                color: active ? p.brand : p.textTertiary,
               ),
             ),
           ],

@@ -31,7 +31,10 @@ class BashTool extends Tool {
     AgentServices services,
   ) async {
     final command = (args['command'] as String? ?? '').trim();
-    if (command.isEmpty) return ToolResult.error('command 不能为空。');
+    if (command.isEmpty) {
+      return ToolResult.error(
+          '缺少必填参数 "command"(要执行的命令字符串)。本次收到的参数键:${args.isEmpty ? "(空)" : args.keys.join(", ")}。');
+    }
     final seconds = ((args['timeout'] as int?) ?? defaultTimeout.inSeconds)
         .clamp(1, 600);
     final result = await services.shell.run(

@@ -55,7 +55,41 @@ class DioWebService implements WebService {
 
   @override
   Future<SearchResult> search(String query) async {
-    // DuckDuckGo HTML 端点(lite)。
+    // 引擎回退:Bing(国内可达)→ DuckDuckGo。
+    Object? lastError;
+    try {
+      return await _searchBing(query);
+    } catch (e) {
+      lastError = e;
+    }
+    try {
+      return await _searchDuckDuckGo(query);
+    } catch (e) {
+      lastError = e;
+    }
+    throw Exception('两个搜索引擎均不可达(最后错误:$lastError)');
+  }
+
+  /// Bing 搜索(国内直连可用)。
+  Future<SearchResult> _searchBing(String query) async {
+    final resp = await _dio.get<String>(
+      'https://www.bing.com/search',
+      queryParameters: {'q': query, 'mkt': 'zh-CN'},
+      options: Options(
+        headers: {'User-Agent': _userAgent},
+        responseType: ResponseType.plain,
+        validateStatus: (s) => s != null && s < 400,
+      ),
+    );
+    final hits = parseBingResults(resp.data ?? '');
+    if (hits.isEmpty) {
+      return SearchResult(summary: '未找到与「$query」相关的结果。', results: const []);
+    }
+    return _format(query, hits);
+  }
+
+  /// DuckDuckGo 搜索(回退引擎)。
+  Future<SearchResult> _searchDuckDuckGo(String query) async {
     final resp = await _dio.get<String>(
       'https://html.duckduckgo.com/html/',
       queryParameters: {'q': query},
@@ -69,6 +103,10 @@ class DioWebService implements WebService {
     if (hits.isEmpty) {
       return SearchResult(summary: '未找到与「$query」相关的结果。', results: const []);
     }
+    return _format(query, hits);
+  }
+
+  SearchResult _format(String query, List<SearchHit> hits) {
     final buf = StringBuffer();
     for (var i = 0; i < hits.length; i++) {
       final h = hits[i];
@@ -128,6 +166,31 @@ String htmlToText(String html) {
   s = s.replaceAll(RegExp(r'[ \t]+'), ' ');
   s = s.replaceAll(RegExp(r'\n{3,}'), '\n\n');
   return s.trim();
+}
+
+/// 解析 Bing 搜索结果页。
+List<SearchHit> parseBingResults(String html) {
+  final hits = <SearchHit>[];
+  // Bing 结果块:<li class="b_algo"> ... <h2><a href="URL">标题</a></h2> ... <p>摘要</p>
+  final blockRe =
+      RegExp(r'<li class="b_algo"[\s\S]*?</li>', caseSensitive: false);
+  final linkRe = RegExp(r'<h2[^>]*><a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)</a>',
+      caseSensitive: false);
+  final pRe = RegExp(r'<p[^>]*>([\s\S]*?)</p>', caseSensitive: false);
+  for (final block in blockRe.allMatches(html)) {
+    final b = block.group(0) ?? '';
+    final link = linkRe.firstMatch(b);
+    if (link == null) continue;
+    var url = link.group(1) ?? '';
+    if (url.startsWith('//')) url = 'https:$url';
+    final title = htmlToText(link.group(2) ?? '');
+    final pMatch = pRe.firstMatch(b);
+    final snippet = pMatch == null ? '' : htmlToText(pMatch.group(1) ?? '');
+    if (title.isEmpty || url.isEmpty) continue;
+    hits.add(SearchHit(title: title, url: url, snippet: snippet));
+    if (hits.length >= 8) break;
+  }
+  return hits;
 }
 
 /// 解析 DuckDuckGo HTML 结果。

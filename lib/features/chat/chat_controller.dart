@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_loop.dart';
 import '../../agent/context.dart';
@@ -92,16 +93,91 @@ const String kBaseSystemPrompt = '你是 OxygenCode,运行在安卓设备上的 
     '任务复杂或步骤多时,先用 TaskCreate 建立任务清单,随执行用 TaskUpdate 更新状态。'
     '回答使用用户的语言;专业、简洁、结构清晰;代码用 Markdown 代码块并标注语言。';
 
-/// "深度思考"模式胶囊开关。
-class DeepThinkToggle extends Notifier<bool> {
+/// "深度思考"档位:0=关 1=低 2=中 3=高。
+/// 对支持思考的模型生效(如 Anthropic 扩展思考预算;其他厂商由模型自行推理)。
+class ThinkingLevelNotifier extends Notifier<int> {
   @override
-  bool build() => false;
+  int build() {
+    Future.microtask(() => _load());
+    return 0;
+  }
 
-  void toggle() => state = !state;
+  static const List<int> budgets = [0, 2048, 4096, 8192];
+  static const List<String> labels = ['关', '低', '中', '高'];
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getInt('oxy.thinkingLevel');
+      if (v != null && v >= 0 && v <= 3) state = v;
+    } catch (_) {}
+  }
+
+  void set(int level) {
+    if (level < 0 || level > 3) return;
+    state = level;
+    SharedPreferences.getInstance()
+        .then((p) => p.setInt('oxy.thinkingLevel', level));
+  }
 }
 
-final deepThinkProvider =
-    NotifierProvider<DeepThinkToggle, bool>(DeepThinkToggle.new);
+final thinkingLevelProvider =
+    NotifierProvider<ThinkingLevelNotifier, int>(ThinkingLevelNotifier.new);
+
+/// 上下文额度(自动 compact 阈值,token):16k / 32k / 64k / 128k。
+class ContextLimitNotifier extends Notifier<int> {
+  @override
+  int build() {
+    Future.microtask(() => _load());
+    return 32000;
+  }
+
+  static const List<int> options = [16000, 32000, 64000, 128000];
+
+  static String labelOf(int v) => '${v ~/ 1000}K';
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getInt('oxy.contextLimit');
+      if (v != null && options.contains(v)) state = v;
+    } catch (_) {}
+  }
+
+  void set(int value) {
+    if (!options.contains(value)) return;
+    state = value;
+    SharedPreferences.getInstance()
+        .then((p) => p.setInt('oxy.contextLimit', value));
+  }
+}
+
+final contextLimitProvider =
+    NotifierProvider<ContextLimitNotifier, int>(ContextLimitNotifier.new);
+
+/// 联网搜索胶囊开关(开启后在系统提示词中引导模型主动调用 WebSearch/WebFetch)。
+class WebSearchToggleNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    Future.microtask(() => _load());
+    return false;
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      state = prefs.getBool('oxy.webSearch') ?? false;
+    } catch (_) {}
+  }
+
+  void toggle() {
+    state = !state;
+    SharedPreferences.getInstance().then((p) => p.setBool('oxy.webSearch', state));
+  }
+}
+
+final webSearchEnabledProvider =
+    NotifierProvider<WebSearchToggleNotifier, bool>(WebSearchToggleNotifier.new);
 
 /// 权限模式(计划模式胶囊 / 设置页都可切换)。
 class PermissionModeNotifier extends Notifier<PermissionMode> {
@@ -214,7 +290,6 @@ final sessionsListProvider =
 /// 聊天控制器。
 class ChatController extends Notifier<ChatState> {
   StreamSubscription<AgentEvent>? _sub;
-  final ContextManager _context = ContextManager();
   SubagentRunnerHolder? _subagentHolder;
 
   @override
@@ -251,10 +326,13 @@ class ChatController extends Notifier<ChatState> {
     final history = _cleanHistory(state.messages);
     final planMode = ref.read(permissionModeProvider) == PermissionMode.plan;
 
-    // 自动 compact。
+    // 自动 compact(阈值由用户在对话界面调节)。
+    final contextMgr = ContextManager(
+      maxContextTokens: ref.read(contextLimitProvider),
+    );
     var effectiveHistory = history;
-    if (_context.needsCompact(history)) {
-      await _runCompact(config.model, force: false);
+    if (contextMgr.needsCompact(history)) {
+      await _runCompact(contextMgr, config.model, force: false);
       if (state.status != ChatStatus.idle) return;
       effectiveHistory = _cleanHistory(state.messages);
     }
@@ -273,6 +351,7 @@ class ChatController extends Notifier<ChatState> {
 
     final pm = PermissionManager(mode: ref.read(permissionModeProvider));
     final hooks = await HookManager.load(services.workspace.rootPath);
+    final thinkingLevel = ref.read(thinkingLevelProvider);
     final loop = AgentLoop(
       streamFn: LlmGateway(config: config).stream,
       model: config.model,
@@ -282,9 +361,9 @@ class ChatController extends Notifier<ChatState> {
       systemPrompt: await _buildSystemPromptAsync(services, memory),
       readOnlyOnly: planMode,
       thinkingBudget:
-          ref.read(deepThinkProvider) &&
+          thinkingLevel > 0 &&
                   config.protocol == ProviderProtocol.anthropic
-              ? 4096
+              ? ThinkingLevelNotifier.budgets[thinkingLevel]
               : null,
       hooks: hooks,
     )..asker = _askPermission;
@@ -539,7 +618,11 @@ class ChatController extends Notifier<ChatState> {
         if (config == null) {
           _notice('未配置模型供应商,无法压缩。');
         } else {
-          await _runCompact(config.model, force: true);
+          await _runCompact(
+            ContextManager(maxContextTokens: ref.read(contextLimitProvider)),
+            config.model,
+            force: true,
+          );
         }
       case 'model':
         _notice('请在右上角设置页中切换供应商与模型。');
@@ -604,10 +687,14 @@ class ChatController extends Notifier<ChatState> {
 
   // ---------- compact ----------
 
-  Future<void> _runCompact(String model, {required bool force}) async {
+  Future<void> _runCompact(
+    ContextManager contextMgr,
+    String model, {
+    required bool force,
+  }) async {
     final history = _cleanHistory(state.messages);
     if (history.isEmpty) return;
-    if (!force && !_context.needsCompact(history)) return;
+    if (!force && !contextMgr.needsCompact(history)) return;
 
     state = state.copyWith(status: ChatStatus.compacting);
     try {
@@ -616,7 +703,7 @@ class ChatController extends Notifier<ChatState> {
         state = state.copyWith(status: ChatStatus.idle);
         return;
       }
-      final req = _context.compactRequest(history, model);
+      final req = contextMgr.compactRequest(history, model);
       final buf = StringBuffer();
       await for (final ev in LlmGateway(config: config).stream(req)) {
         if (ev is TextDelta) buf.write(ev.text);
@@ -628,7 +715,7 @@ class ChatController extends Notifier<ChatState> {
           return;
         }
       }
-      final compacted = _context.applyCompact(history, buf.toString());
+      final compacted = contextMgr.applyCompact(history, buf.toString());
       state = state.copyWith(
         messages: compacted,
         status: ChatStatus.idle,
@@ -695,6 +782,12 @@ class ChatController extends Notifier<ChatState> {
       buf.writeln();
       buf.writeln('## 插件补充约定');
       buf.writeln(pluginPrompt);
+    }
+    if (ref.read(webSearchEnabledProvider)) {
+      buf.writeln();
+      buf.writeln('## 联网搜索');
+      buf.writeln('用户已开启联网搜索:凡涉及最新信息、版本号、新闻、外部文档,'
+          '请主动调用 WebSearch 检索,并用 WebFetch 阅读关键页面,不要凭记忆回答时效性问题。');
     }
     return buf.toString();
   }

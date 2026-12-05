@@ -115,6 +115,7 @@ class AgentLoop {
   ) async* {
     final messages = [...history, ChatMessage(role: ChatRole.user, content: userText)];
     final specs = registry.specs(readOnlyOnly: readOnlyOnly);
+    final signatureCounts = <String, int>{};
 
     for (var turn = 1; turn <= maxTurns; turn++) {
       final request = LlmRequest(
@@ -237,6 +238,54 @@ class AgentLoop {
           continue;
         }
 
+        // 参数 JSON 校验:解析失败立即反馈,避免静默空参导致连锁报错。
+        final callArgs = call.parsedArgs();
+        final trimmedArgs = call.argumentsJson.trim();
+        if (trimmedArgs.isNotEmpty &&
+            trimmedArgs != '{}' &&
+            trimmedArgs != 'null' &&
+            callArgs.isEmpty) {
+          results.add(ToolResultPayload(
+            toolCallId: call.id,
+            toolName: call.name,
+            content: '参数 JSON 解析失败,原始参数为:${_clip(trimmedArgs, 300)}。'
+                '请输出单个合法 JSON 对象,参数名以该工具声明的 Schema 为准。',
+            isError: true,
+          ));
+          yield AgentToolFinished(
+              tool: call.name, ok: false, outputPreview: '参数 JSON 解析失败');
+          continue;
+        }
+
+        // 重复调用保护:同一工具+参数反复出现时注入纠正提示,3 次后强制中止,
+        // 避免"参数错误 → 报错 → 原样重试"死循环导致任务卡死。
+        final signature = '${call.name}:${call.argumentsJson}';
+        final repeatCount = (signatureCounts[signature] ?? 0) + 1;
+        signatureCounts[signature] = repeatCount;
+        var repeatHint = '';
+        if (repeatCount >= 3) {
+          results.add(ToolResultPayload(
+            toolCallId: call.id,
+            toolName: call.name,
+            content: '同一工具与相同参数已连续重复调用 3 次,为避免死循环已中止本次任务。'
+                '请停止重试;向用户说明卡住的原因(如缺少权限、环境未安装、参数要求不明确),并请求指引。',
+            isError: true,
+          ));
+          messages.add(ChatMessage(role: ChatRole.tool, toolResults: results));
+          yield AgentToolDenied(tool: call.name);
+          yield AgentFailed(
+            messages: messages,
+            message: '检测到工具反复以相同参数调用(疑似死循环),已自动中止。'
+                '常见原因:Linux 环境未安装、目标文件不存在、模型传参格式不符。可在对话中说明情况后重试。',
+          );
+          return;
+        }
+        if (repeatCount == 2) {
+          repeatHint =
+              '\n[提示] 这是第二次以完全相同的参数调用。请勿原样重试:检查参数名与取值是否正确、'
+              '环境是否就绪,或改用其他工具/方法。';
+        }
+
         final decision = await permissionManager.check(
           toolName: call.name,
           toolReadOnly: tool.readOnly,
@@ -257,9 +306,23 @@ class AgentLoop {
         yield AgentToolStarted(tool: call.name, summary: summary);
         ToolResult result;
         try {
-          result = await tool.execute(call.parsedArgs(), services);
+          result = await tool.execute(callArgs, services);
         } catch (e) {
           result = ToolResult.error('工具执行异常:$e');
+        }
+        if (result.isError) {
+          // 失败结果统一附上纠正指引,引导模型修正而非原样重试。
+          result = ToolResult(
+            '${result.output}\n[提示] 本次调用失败。请勿原样重试:先核对参数名与取值'
+            '(参数名必须与本工具 JSON Schema 完全一致),必要时先用只读工具确认现状。',
+            isError: true,
+          );
+        }
+        if (repeatHint.isNotEmpty) {
+          result = ToolResult(
+            '${result.output}$repeatHint',
+            isError: result.isError,
+          );
         }
         results.add(ToolResultPayload(
           toolCallId: call.id,
