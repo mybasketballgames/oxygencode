@@ -1,0 +1,12 @@
+[package]
+name = "oxygencode-rust"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+# Android 目标使用 cdylib/staticlib,Dart 侧集成使用 rlib
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+# M5 里程碑启用 flutter_rust_bridge 代码生成后取消注释:
+# flutter_rust_bridge = "=2"
