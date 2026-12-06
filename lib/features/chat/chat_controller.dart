@@ -13,6 +13,7 @@ import '../../agent/agent_loop.dart';
 import '../../agent/context.dart';
 import '../../agent/hooks.dart';
 import '../../agent/memory.dart';
+import '../../agent/prompt_presets.dart';
 import '../../agent/mcp/mcp_client.dart';
 import '../../agent/permissions.dart';
 import '../../agent/subagent.dart';
@@ -56,6 +57,80 @@ class TodoRefreshNotifier extends Notifier<int> {
 
 final todoRefreshProvider =
     NotifierProvider<TodoRefreshNotifier, int>(TodoRefreshNotifier.new);
+
+/// AI 自动拟标题开关(持久化)。
+class AutoTitleNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    Future.microtask(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        state = prefs.getBool('oxy.autoTitle') ?? true;
+      } catch (_) {}
+    });
+    return true;
+  }
+
+  void set(bool value) {
+    state = value;
+    SharedPreferences.getInstance()
+        .then((p) => p.setBool('oxy.autoTitle', value));
+  }
+}
+
+final autoTitleEnabledProvider =
+    NotifierProvider<AutoTitleNotifier, bool>(AutoTitleNotifier.new);
+
+/// 提示词风格开关(持久化)。
+class PromptStyleNotifier extends Notifier<PromptStyle> {
+  @override
+  PromptStyle build() {
+    Future.microtask(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final name = prefs.getString('oxy.promptStyle');
+        state = PromptStyle.values.firstWhere(
+          (s) => s.name == name,
+          orElse: () => PromptStyle.concise,
+        );
+      } catch (_) {}
+    });
+    return PromptStyle.concise;
+  }
+
+  void set(PromptStyle style) {
+    state = style;
+    SharedPreferences.getInstance()
+        .then((p) => p.setString('oxy.promptStyle', style.name));
+  }
+}
+
+final promptStyleProvider =
+    NotifierProvider<PromptStyleNotifier, PromptStyle>(PromptStyleNotifier.new);
+
+/// 工具详情展示模式:false=默认折叠,true=默认展开。
+class ToolDetailExpandNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    Future.microtask(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        state = prefs.getBool('oxy.toolDetailExpand') ?? false;
+      } catch (_) {}
+    });
+    return false;
+  }
+
+  void set(bool value) {
+    state = value;
+    SharedPreferences.getInstance()
+        .then((p) => p.setBool('oxy.toolDetailExpand', value));
+  }
+}
+
+final toolDetailExpandProvider =
+    NotifierProvider<ToolDetailExpandNotifier, bool>(
+        ToolDetailExpandNotifier.new);
 
 /// 聊天页整体状态。
 class ChatState {
@@ -620,7 +695,10 @@ class ChatController extends Notifier<ChatState> {
   /// 开启新会话。
   void newSession() {
     _sub?.cancel();
+    _queue.clear();
     state = ChatState(sessionId: _newSessionId());
+    // 切新对话清空未执行的计划卡。
+    ref.read(planApprovalProvider.notifier).set(null);
     ref.read(sessionsListProvider.notifier).reload();
   }
 
@@ -736,6 +814,10 @@ class ChatController extends Notifier<ChatState> {
         _saveSession();
         _endKeepAlive();
         ref.read(sessionsListProvider.notifier).reload();
+        // AI 自动拟标题(首轮完成后,异步不阻塞)。
+        if (state.messages.where((m) => m.role == ChatRole.user).length == 1) {
+          _autoTitle();
+        }
         // 计划模式下产出计划 → 触发批准对话框。
         if (ref.read(permissionModeProvider) == PermissionMode.plan &&
             event.text.isNotEmpty) {
@@ -1039,7 +1121,9 @@ class ChatController extends Notifier<ChatState> {
 
   Future<String> _buildSystemPromptAsync(
       AgentServices services, MemoryManager memory) async {
-    final buf = StringBuffer(kBaseSystemPrompt);
+    final style = ref.read(promptStyleProvider);
+    final buf = StringBuffer(
+        style == PromptStyle.claudeLike ? PromptSections.claudeLike() : kBaseSystemPrompt);
     buf.writeln(await _envSection(services));
     final oxy = memory.load();
     if (oxy != null) {
@@ -1120,6 +1204,40 @@ class ChatController extends Notifier<ChatState> {
     } catch (_) {
       return null;
     }
+  }
+
+  /// AI 自动拟标题:首轮结束后用一个轻量请求生成短标题。
+  Future<void> _autoTitle() async {
+    if (!ref.read(autoTitleEnabledProvider)) return;
+    final config = ref.read(activeConfigProvider);
+    if (config == null) return;
+    try {
+      final firstUser = state.messages
+          .firstWhere((m) => m.role == ChatRole.user)
+          .content;
+      final req = LlmRequest(
+        messages: [
+          ChatMessage(
+            role: ChatRole.user,
+            content: '请为下面这条用户消息生成一个不超过 16 个字的中文会话标题。'
+                '只输出标题本身,不要引号、解释或标点。\n\n$firstUser',
+          ),
+        ],
+        model: config.model,
+        maxTokens: 64,
+        temperature: 0.2,
+      );
+      final buf = StringBuffer();
+      await for (final ev in LlmGateway(config: config).stream(req)) {
+        if (ev is TextDelta) buf.write(ev.text);
+        if (ev is LlmError) return;
+      }
+      final title = buf.toString().trim().replaceAll(RegExp(r'["“”\n]'), '');
+      if (title.isEmpty || title.length > 32) return;
+      state = state.copyWith(sessionTitle: title);
+      _saveSession();
+      ref.read(sessionsListProvider.notifier).reload();
+    } catch (_) {}
   }
 
   String _titleFrom(String text) {

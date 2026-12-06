@@ -4,6 +4,7 @@ library;
 import '../llm/protocol.dart';
 import 'tools/tool.dart';
 import 'tools/file_tools.dart';
+import 'tools/image_tool.dart';
 import 'tools/search_tools.dart';
 import 'tools/task_tools.dart';
 import 'tools/web_tools.dart';
@@ -15,6 +16,7 @@ class ToolRegistry {
       : _tools = [
           // 与 Claude Code 工具面对齐的内置集合(自研实现)。
           ReadTool(),
+          ViewImageTool(),
           WriteTool(),
           EditTool(),
           GlobTool(),

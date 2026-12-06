@@ -55,7 +55,7 @@ class ReadTool extends Tool {
     if (binaryExt.contains(ext)) {
       return ToolResult.error(
           '${services.workspace.display(path)} 是二进制/媒体文件,无法按文本读取。'
-          '如需处理请用 Bash 工具(需安装 Linux 环境),或让用户直接查看。');
+          '图片请使用 ViewImage 工具;其他媒体可用 Bash 工具(需安装 Linux 环境),或让用户直接查看。');
     }
     try {
       final lines = file.readAsLinesSync();

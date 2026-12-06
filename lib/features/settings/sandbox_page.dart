@@ -1,6 +1,10 @@
 /// 沙盒设置:管理工作区(新建 / 切换 / 删除),隔离 AI 可访问的文件范围。
 library;
 
+import 'dart:io';
+
+import 'package:archive/archive_io.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -52,12 +56,27 @@ class _SandboxPageState extends ConsumerState<SandboxPage> {
     final p = OxyPalette.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('沙盒 / 工作区')),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: OxyColors.brand,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.create_new_folder),
-        label: const Text('新建工作区'),
-        onPressed: _create,
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          FloatingActionButton.extended(
+            heroTag: 'export_ws',
+            backgroundColor: p.surface2,
+            icon: const Icon(Icons.ios_share),
+            label: const Text('导出工作区'),
+            onPressed: _exportWorkspace,
+          ),
+          const SizedBox(height: 8),
+          FloatingActionButton.extended(
+            heroTag: 'create_ws',
+            backgroundColor: OxyColors.brand,
+            foregroundColor: Colors.white,
+            icon: const Icon(Icons.create_new_folder),
+            label: const Text('新建工作区'),
+            onPressed: _create,
+          ),
+        ],
       ),
       body: FutureBuilder<List<WorkspaceInfo>>(
         future: _future,
@@ -146,21 +165,72 @@ class _SandboxPageState extends ConsumerState<SandboxPage> {
     );
   }
 
+  String? _pickedLocation;
+
+  Future<void> _exportWorkspace() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final ws = await Workspace.instance();
+      final source = Directory(ws.rootPath);
+      if (!source.existsSync()) return;
+      final encoder = ZipFileEncoder();
+      final outDir = await FilePicker.pickDirectory();
+      if (outDir == null) return;
+      final outPath =
+          '${outDir.path}/oxygencode-workspace-${DateTime.now().millisecondsSinceEpoch}.zip';
+      encoder.create(outPath);
+      await encoder.addDirectory(source, includeDirName: false);
+      await encoder.close();
+      messenger.showSnackBar(
+          SnackBar(content: Text('工作区已导出到:$outPath')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('导出失败:$e')));
+    }
+  }
+
   void _create() {
     final p = OxyPalette.of(context);
     final scaffoldMessenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
+    _pickedLocation = null;
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: p.canvas,
         title: const Text('新建工作区'),
-        content: TextField(
-          controller: _nameCtrl,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: '工作区名称(英文/数字/中文)',
-            border: OutlineInputBorder(),
+        content: StatefulBuilder(
+          builder: (ctx, setDialogState) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: '工作区名称(英文/数字/中文)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.folder_open, size: 16),
+                label: Text(_pickedLocation == null
+                    ? '选择位置(默认在应用内)'
+                    : '位置:${_pickedLocation!}'),
+                onPressed: () async {
+                  final uri = await FilePicker.pickDirectory();
+                  if (uri != null) {
+                    setDialogState(() => _pickedLocation = uri.path);
+                  }
+                },
+              ),
+              if (_pickedLocation != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('将在该目录下创建工作区文件夹',
+                      style: TextStyle(fontSize: 11, color: p.textTertiary)),
+                ),
+            ],
           ),
         ),
         actions: [
@@ -171,7 +241,12 @@ class _SandboxPageState extends ConsumerState<SandboxPage> {
             onPressed: () async {
               final name = _nameCtrl.text.trim();
               if (name.isEmpty) return;
-              await Workspace.create(name);
+              if (_pickedLocation != null) {
+                final path = '${_pickedLocation!}/${name.replaceAll(RegExp(r'[^\w\u4e00-\u9fa5\-]'), '_')}';
+                await Workspace.createAt(name, path);
+              } else {
+                await Workspace.create(name);
+              }
               _nameCtrl.clear();
               if (!mounted) return;
               navigator.pop();

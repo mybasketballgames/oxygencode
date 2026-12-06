@@ -260,27 +260,42 @@ class LinuxEnvManager {
           progress: 0,
           detail: '开始下载 Ubuntu rootfs'));
       final rootfsTar = File('$base/linux/rootfs.tar.gz');
-      await _download(rootfsPick, rootfsTar);
-
-      _set(_state.copyWith(
-          phase: LinuxEnvPhase.extracting,
-          detail: '解压 rootfs(约 1~2 分钟)…'));
       final rootfsDir = Directory(await rootfsPath());
-      if (rootfsDir.existsSync()) {
-        await rootfsDir.delete(recursive: true);
-      }
-      await rootfsDir.create(recursive: true);
-      await _extractTarGz(rootfsTar, rootfsDir);
-      await rootfsTar.delete();
 
-      // 安装后完整性校验:ubuntu-base 解压必须含 /bin/bash 与 /etc。
-      final bash = File('${rootfsDir.path}/bin/bash');
-      if (!bash.existsSync()) {
+      // rootfs 镜像可能返回 404 页面或损坏包:逐个尝试,直到解压出 /bin/bash。
+      var rootfsOk = false;
+      for (final candidate in rootfsCandidates) {
+        try {
+          await _download(candidate, rootfsTar);
+          // 下载内容必须是有效 gzip(magic 1f 8b),否则是 404 HTML 页面。
+          final head = await rootfsTar.openRead().first;
+          if (head.length < 2 || head[0] != 0x1f || head[1] != 0x8b) {
+            _set(_state.copyWith(detail: '镜像返回了无效内容,换下一个源…'));
+            continue;
+          }
+          if (rootfsDir.existsSync()) {
+            await rootfsDir.delete(recursive: true);
+          }
+          await rootfsDir.create(recursive: true);
+          await _extractTarGz(rootfsTar, rootfsDir);
+          final bash = File('${rootfsDir.path}/bin/bash');
+          if (bash.existsSync()) {
+            rootfsOk = true;
+            break;
+          }
+          _set(_state.copyWith(detail: '镜像包缺少 /bin/bash,换下一个源…'));
+        } catch (_) {
+          _set(_state.copyWith(detail: '镜像下载/解压失败,换下一个源…'));
+        }
+      }
+      if (!rootfsOk) {
         _set(LinuxEnvState(
             phase: LinuxEnvPhase.failed,
-            error: '解压后的 Ubuntu 缺少 /bin/bash(文件损坏或旧版残留),请重试安装'));
+            error: '所有镜像均无法提供完整的 Ubuntu rootfs(缺少 /bin/bash)。'
+                '请在设置中更换下载源或稍后重试。'));
         return false;
       }
+      if (rootfsTar.existsSync()) await rootfsTar.delete();
 
       // 写 DNS(ubuntu-base 无 resolv.conf)。
       final etcDir = Directory('${rootfsDir.path}/etc');

@@ -65,13 +65,6 @@ class _HomePageState extends ConsumerState<HomePage> {
       }
     });
 
-    // 计划批准对话框监听。
-    ref.listen<String?>(planApprovalProvider, (prev, next) {
-      if (next != null && prev == null) {
-        _showPlanApprovalDialog(next);
-      }
-    });
-
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -232,62 +225,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
   }
 
-  void _showPlanApprovalDialog(String planText) {
-    final p = OxyPalette.of(context);
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: p.canvas,
-        surfaceTintColor: Colors.transparent,
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            Icon(Icons.article_outlined, size: 20, color: OxyColors.brand),
-            const SizedBox(width: 8),
-            Text('计划已产出,是否执行?',
-                style: TextStyle(fontSize: 16, color: p.textPrimary)),
-          ],
-        ),
-        content: Container(
-          width: double.maxFinite,
-          height: 280,
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: p.surface1,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: SingleChildScrollView(
-            child: DefaultTextStyle.merge(
-              style: TextStyle(fontSize: 13, height: 1.5, color: p.textPrimary),
-              child: GptMarkdown(planText),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              ref.read(planApprovalProvider.notifier).set(null);
-              Navigator.pop(dialogContext);
-            },
-            child: const Text('继续规划'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: OxyColors.brand),
-            onPressed: () {
-              ref.read(planApprovalProvider.notifier).set(null);
-              ref.read(permissionModeProvider.notifier).set(PermissionMode.defaultMode);
-              Navigator.pop(dialogContext);
-              ref
-                  .read(chatControllerProvider.notifier)
-                  .send('计划已获批准,请按计划开始执行;完成后汇报结果。');
-            },
-            child: const Text('执行计划'),
-          ),
-        ],
-      ),
-    );
-  }
+
 
   void _showSessionsDrawer(BuildContext context) {
     final p = OxyPalette.of(context);
@@ -581,6 +519,94 @@ class _TodoCardState extends State<_TodoCard> {
                 ),
               ),
             const SizedBox(height: 6),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 计划折叠卡:嵌在输入区思考按钮上方,默认折叠,可展开/执行/放弃。
+class _PlanFoldCard extends StatefulWidget {
+  const _PlanFoldCard({
+    required this.plan,
+    required this.p,
+    required this.onExecute,
+    required this.onDismiss,
+  });
+
+  final String plan;
+  final OxyPalette p;
+  final VoidCallback onExecute;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_PlanFoldCard> createState() => _PlanFoldCardState();
+}
+
+class _PlanFoldCardState extends State<_PlanFoldCard> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.p;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface1,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: OxyColors.brand.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.article_outlined, size: 16, color: OxyColors.brand),
+                  const SizedBox(width: 8),
+                  Text('执行计划(点击${_expanded ? "收起" : "展开"})',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: p.textPrimary)),
+                  const Spacer(),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.close, size: 14, color: p.textTertiary),
+                    onPressed: widget.onDismiss,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded) ...[
+            const Divider(height: 1),
+            Container(
+              height: 180,
+              padding: const EdgeInsets.all(10),
+              child: SingleChildScrollView(
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(fontSize: 12, color: p.textPrimary),
+                  child: GptMarkdown(widget.plan),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: OxyColors.brand),
+                  icon: const Icon(Icons.play_arrow, size: 15),
+                  label: const Text('执行计划'),
+                  onPressed: widget.onExecute,
+                ),
+              ),
+            ),
           ],
         ],
       ),
@@ -964,7 +990,7 @@ class _ThinkingPanel extends StatelessWidget {
 }
 
 /// 实时工具运行行(可展开查看输出详情)。
-class _ToolRunRow extends StatefulWidget {
+class _ToolRunRow extends ConsumerStatefulWidget {
   const _ToolRunRow({
     required this.tool,
     required this.summary,
@@ -978,11 +1004,28 @@ class _ToolRunRow extends StatefulWidget {
   final OxyPalette p;
 
   @override
-  State<_ToolRunRow> createState() => _ToolRunRowState();
+  ConsumerState<_ToolRunRow> createState() => _ToolRunRowState();
 }
 
-class _ToolRunRowState extends State<_ToolRunRow> {
-  bool _expanded = false;
+class _ToolRunRowState extends ConsumerState<_ToolRunRow> {
+  bool? _expanded;
+  bool _userToggled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 运行中(ok==null)始终展开,方便观察执行过程;完成后按设置决定。
+    _expanded ??= widget.ok == null ? true : ref.watch(toolDetailExpandProvider);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ToolRunRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 工具执行完成:若用户未手动切换过,按设置决定折叠/展开。
+    if (oldWidget.ok == null && widget.ok != null && !_userToggled) {
+      _expanded = ref.read(toolDetailExpandProvider);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1001,7 +1044,12 @@ class _ToolRunRowState extends State<_ToolRunRow> {
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(10),
-            onTap: hasDetail ? () => setState(() => _expanded = !_expanded) : null,
+            onTap: hasDetail
+                ? () => setState(() {
+                      _userToggled = true;
+                      _expanded = !(_expanded ?? false);
+                    })
+                : null,
             child: Padding(
               padding:
                   const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -1041,7 +1089,7 @@ class _ToolRunRowState extends State<_ToolRunRow> {
                   ),
                   if (hasDetail)
                     Icon(
-                      _expanded
+                      (_expanded ?? false)
                           ? Icons.keyboard_arrow_up
                           : Icons.keyboard_arrow_down,
                       size: 15,
@@ -1051,7 +1099,7 @@ class _ToolRunRowState extends State<_ToolRunRow> {
               ),
             ),
           ),
-          if (_expanded && hasDetail)
+          if ((_expanded ?? false) && hasDetail)
             Container(
               width: double.infinity,
               constraints: const BoxConstraints(maxHeight: 200),
@@ -1215,6 +1263,7 @@ class _ComposerState extends ConsumerState<_Composer> {
     final webSearch = ref.watch(webSearchEnabledProvider);
     final contextLimit = ref.watch(contextLimitProvider);
     final planMode = ref.watch(permissionModeProvider) == PermissionMode.plan;
+    final planText = ref.watch(planApprovalProvider);
     final busy = streaming || compacting;
     final hasContent = _textCtrl.text.trim().isNotEmpty || _attachments.isNotEmpty;
     final thinkingLabel = thinkingLevel == 0
@@ -1297,6 +1346,24 @@ class _ComposerState extends ConsumerState<_Composer> {
               ],
             ),
             const SizedBox(height: 6),
+          ],
+          // 计划折叠卡(位于思考按钮上方;仅当前会话有计划时显示)。
+          if (planText != null) ...[
+            _PlanFoldCard(
+              plan: planText,
+              p: p,
+              onExecute: () {
+                ref.read(planApprovalProvider.notifier).set(null);
+                ref
+                    .read(permissionModeProvider.notifier)
+                    .set(PermissionMode.defaultMode);
+                ref.read(chatControllerProvider.notifier).send(
+                    '计划已获批准,请按计划开始执行;完成后汇报结果。');
+              },
+              onDismiss: () =>
+                  ref.read(planApprovalProvider.notifier).set(null),
+            ),
+            const SizedBox(height: 8),
           ],
           // 模式胶囊行(Wrap 防小屏溢出)。
           Wrap(

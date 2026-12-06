@@ -37,7 +37,11 @@ class Workspace implements WorkspaceRef {
       return cached;
     }
     final id = await currentId();
-    final root = Directory(p.join(await _baseDir(), 'workspaces', id));
+    final external = await externalPath();
+    final rootPath = (id == 'external' && external != null)
+        ? external
+        : p.join(await _baseDir(), 'workspaces', id);
+    final root = Directory(rootPath);
     await root.create(recursive: true);
     // 迁移旧版单工作区内容(避免升级后文件"消失")。
     if (id == 'default') {
@@ -94,6 +98,29 @@ class Workspace implements WorkspaceRef {
         WorkspaceInfo(id: clean, name: clean, path: dir.path);
     await switchTo(info.id);
     return info;
+  }
+
+  /// 在用户选择的位置创建/绑定工作区(外部目录作为沙盒)。
+  static Future<WorkspaceInfo> createAt(String name, String externalPath) async {
+    final clean = name.trim().replaceAll(RegExp(r'[^\w\u4e00-\u9fa5\-]'), '_');
+    if (clean.isEmpty) throw ArgumentError('工作区名称不能为空');
+    final dir = Directory(externalPath);
+    await dir.create(recursive: true);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('oxy.workspace.external', dir.path);
+    await prefs.setString('oxy.workspace', 'external');
+    _instance = Workspace._(dir.path);
+    return WorkspaceInfo(id: 'external', name: clean, path: dir.path);
+  }
+
+  /// 外部工作区路径(若绑定)。
+  static Future<String?> externalPath() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString('oxy.workspace.external');
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 切换当前工作区,后续所有文件工具作用于新目录。

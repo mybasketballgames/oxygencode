@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -42,13 +43,27 @@ class OxygencodeApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(themeModeProvider);
-    return MaterialApp(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // 让系统状态栏显示出来并与主题同色,不再是一整条黑边。
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness:
+            mode == ThemeMode.dark ? Brightness.light : Brightness.dark,
+        statusBarBrightness:
+            mode == ThemeMode.dark ? Brightness.dark : Brightness.light,
+        systemNavigationBarColor:
+            mode == ThemeMode.dark ? const Color(0xFF0F1117) : Colors.white,
+        systemNavigationBarIconBrightness:
+            mode == ThemeMode.dark ? Brightness.light : Brightness.dark,
+      ),
+      child: MaterialApp(
       title: 'oxygencode',
       debugShowCheckedModeBanner: false,
       themeMode: mode,
       theme: buildOxyTheme(Brightness.light),
       darkTheme: buildOxyTheme(Brightness.dark),
       home: const SplashPage(),
+      ),
     );
   }
 }

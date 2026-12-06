@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../agent/prompt_presets.dart';
 import '../../app.dart';
 import '../../design/tokens.dart';
 import '../../llm/llm_gateway.dart';
@@ -120,6 +121,28 @@ class SettingsPage extends ConsumerWidget {
               context,
               MaterialPageRoute(builder: (_) => const UpdatePage()),
             ),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.auto_awesome_outlined),
+            title: const Text('AI 自动拟标题'),
+            subtitle: const Text('首轮对话后自动生成不超过 16 字的会话标题'),
+            value: ref.watch(autoTitleEnabledProvider),
+            onChanged: (v) =>
+                ref.read(autoTitleEnabledProvider.notifier).set(v),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.unfold_more),
+            title: const Text('默认展开工具详情'),
+            subtitle: const Text('关闭时工具调用行默认折叠,点击可展开'),
+            value: ref.watch(toolDetailExpandProvider),
+            onChanged: (v) =>
+                ref.read(toolDetailExpandProvider.notifier).set(v),
+          ),
+          _NavTile(
+            icon: Icons.tune,
+            title: '提示词风格',
+            subtitle: '当前:${ref.watch(promptStyleProvider).label} · 查看十类框架',
+            onTap: () => _showPromptStyleSheet(context, ref),
           ),
           _NavTile(
             icon: Icons.info_outline,
@@ -332,6 +355,78 @@ class _SectionTitle extends StatelessWidget {
 }
 
 /// 通用导航项。
+/// 提示词风格选择弹层(十类框架预览)。
+void _showPromptStyleSheet(BuildContext context, WidgetRef ref) {
+  final p = OxyPalette.of(context);
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('提示词风格',
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary)),
+              const SizedBox(height: 4),
+              Text(
+                'Claude 风格为按公开分类框架自研的等价实现,非原版提示词原文。',
+                style: TextStyle(fontSize: 11, color: p.textTertiary),
+              ),
+              const SizedBox(height: 12),
+              RadioGroup<PromptStyle>(
+                groupValue: ref.watch(promptStyleProvider),
+                onChanged: (v) {
+                  if (v != null) {
+                    ref.read(promptStyleProvider.notifier).set(v);
+                  }
+                },
+                child: Column(
+                  children: [
+                    for (final style in PromptStyle.values)
+                      RadioListTile<PromptStyle>(
+                        value: style,
+                        title: Text(style.label,
+                            style: TextStyle(
+                                fontSize: 14, color: p.textPrimary)),
+                        subtitle: Text(style.description,
+                            style: TextStyle(
+                                fontSize: 11, color: p.textSecondary)),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              ExpansionTile(
+                title: Text('查看当前风格的十类框架',
+                    style: TextStyle(fontSize: 13, color: p.textPrimary)),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Text(
+                      ref.watch(promptStyleProvider) == PromptStyle.claudeLike
+                          ? PromptSections.claudeLike()
+                          : kBaseSystemPrompt,
+                      style: TextStyle(
+                          fontSize: 11, height: 1.5, color: p.textSecondary),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 class _NavTile extends StatelessWidget {
   const _NavTile({
     required this.icon,
