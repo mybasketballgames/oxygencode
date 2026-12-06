@@ -1,0 +1,9 @@
+{
+  "versionName": "1.2.2",
+  "versionCode": 5,
+  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.2.2/OxygenCode-v1.2.2-arm64.apk",
+  "sha256": "93cbc277aae6aa21f57b124a7f436d9bd6c8feb96f0c4659be869f10a18c16a0",
+  "notes": "系统状态栏、rootfs 安装修复、AI 自动拟标题、ViewImage 图片工具、工作区导出与自定义位置、计划卡内嵌、工具折叠设置、提示词包动态注入、子智能体只读界面、插件提示词同步、插件清单兼容 oxygen-plugin.json、关于页显示真实版本 1.2.2(5)。",
+  "minVersion": "1.0.0",
+  "promptPack": "https://github.com/mybasketballgames/oxy-prompts"
+}
