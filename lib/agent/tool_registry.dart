@@ -9,6 +9,7 @@ import 'tools/search_tools.dart';
 import 'tools/task_tools.dart';
 import 'tools/web_tools.dart';
 import 'tools/shell_tool.dart';
+import 'tools/prompt_pack_tool.dart';
 
 /// 工具注册表。
 class ToolRegistry {
@@ -28,6 +29,7 @@ class ToolRegistry {
           TaskUpdateTool(),
           TaskListTool(),
           TaskGetTool(),
+          PromptPackTool(),
           ...?extraTools,
         ];
 

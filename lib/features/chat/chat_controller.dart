@@ -13,9 +13,11 @@ import '../../agent/agent_loop.dart';
 import '../../agent/context.dart';
 import '../../agent/hooks.dart';
 import '../../agent/memory.dart';
+import '../../agent/prompt_pack.dart';
 import '../../agent/prompt_presets.dart';
 import '../../agent/mcp/mcp_client.dart';
 import '../../agent/permissions.dart';
+import 'subagent_runs.dart';
 import '../../agent/subagent.dart';
 import '../../agent/tool_registry.dart';
 import '../../agent/tools/task_tools.dart';
@@ -697,8 +699,9 @@ class ChatController extends Notifier<ChatState> {
     _sub?.cancel();
     _queue.clear();
     state = ChatState(sessionId: _newSessionId());
-    // 切新对话清空未执行的计划卡。
+    // 切新对话清空未执行的计划卡与子智能体运行记录。
     ref.read(planApprovalProvider.notifier).set(null);
+    ref.read(subagentRunsProvider.notifier).clear();
     ref.read(sessionsListProvider.notifier).reload();
   }
 
@@ -874,11 +877,27 @@ class ChatController extends Notifier<ChatState> {
     AgentServices services,
   ) {
     return (String type, String prompt) async {
+      final runs = ref.read(subagentRunsProvider.notifier);
+      final runId = runs.startRun(type, prompt);
+      // 文本增量缓冲(节流刷新到运行记录)。
+      var textBuf = '';
+      var lastFlush = DateTime.now();
+      void flushText({bool force = false}) {
+        if (textBuf.isEmpty) return;
+        final now = DateTime.now();
+        if (!force && now.difference(lastFlush).inMilliseconds < 700) return;
+        runs.appendTurn(runId, SubagentTurn(role: 'assistant', text: textBuf));
+        textBuf = '';
+        lastFlush = now;
+      }
+
       try {
         final defs =
             await loadSubagents(services.workspace.rootPath);
         final def = defs.where((d) => d.name == type).firstOrNull;
         if (def == null) {
+          runs.finishRun(runId, ok: false,
+              summary: '未找到子代理类型 [$type]');
           return TaskOutcome(
             text: '未找到子代理类型 [$type]。可用: ${defs.map((d) => d.name).join("、")}',
             ok: false,
@@ -904,12 +923,82 @@ class ChatController extends Notifier<ChatState> {
           maxTurns: def.maxTurns,
         )..asker = _askPermission;
 
+        String brief(String s, [int max = 600]) =>
+            s.length <= max ? s : '${s.substring(0, max)}…(已截断)';
+        List<SubagentTurn> turnsFrom(List<ChatMessage> msgs) {
+          final out = <SubagentTurn>[];
+          for (final m in msgs) {
+            switch (m.role) {
+              case ChatRole.user:
+                if (m.content.trim().isNotEmpty) {
+                  out.add(SubagentTurn(role: 'user', text: m.content));
+                }
+              case ChatRole.assistant:
+                if (m.content.trim().isNotEmpty) {
+                  out.add(
+                      SubagentTurn(role: 'assistant', text: m.content));
+                }
+                for (final tc
+                    in m.toolCalls ?? const <ToolCallRequest>[]) {
+                  out.add(SubagentTurn(
+                    role: 'tool',
+                    tool: tc.name,
+                    text: '参数: ${brief(tc.argumentsJson)}',
+                  ));
+                }
+              case ChatRole.tool:
+                for (final tr
+                    in m.toolResults ?? const <ToolResultPayload>[]) {
+                  out.add(SubagentTurn(
+                    role: 'tool',
+                    tool: tr.toolName,
+                    text:
+                        '→ ${tr.isError ? "失败" : "完成"}: ${brief(tr.content)}',
+                    isError: tr.isError,
+                  ));
+                }
+              case ChatRole.system:
+                break;
+            }
+          }
+          return out;
+        }
+
         final buf = StringBuffer();
         await for (final ev in subLoop.run([], prompt)) {
           switch (ev) {
+            case AgentTextDelta(:final text):
+              textBuf += text;
+              flushText();
+            case AgentToolStarted(:final tool, :final summary):
+              flushText(force: true);
+              runs.appendTurn(
+                  runId,
+                  SubagentTurn(
+                      role: 'tool',
+                      tool: tool,
+                      text: '参数: ${brief(summary)}',
+                      running: true));
+            case AgentToolFinished(
+                :final tool,
+                :final ok,
+                :final outputPreview
+              ):
+              flushText(force: true);
+              runs.completeToolTurn(runId, tool, outputPreview, ok: ok);
+            case AgentToolDenied(:final tool):
+              flushText(force: true);
+              runs.appendTurn(runId,
+                  SubagentTurn(role: 'tool', tool: tool, text: '→ 权限拒绝',
+                      isError: true));
             case AgentCompleted():
               buf.write(ev.text);
+              flushText(force: true);
+              runs.replaceTurns(runId, turnsFrom(ev.messages));
+              runs.finishRun(runId, ok: true, summary: ev.text);
             case AgentFailed():
+              flushText(force: true);
+              runs.finishRun(runId, ok: false, summary: ev.message);
               return TaskOutcome(text: ev.message, ok: false);
             default:
               break;
@@ -919,6 +1008,7 @@ class ChatController extends Notifier<ChatState> {
           text: buf.isEmpty ? '(子代理未返回文本)' : buf.toString(),
         );
       } catch (e) {
+        runs.finishRun(runId, ok: false, summary: '子代理执行异常:$e');
         return TaskOutcome(text: '子代理执行异常:$e', ok: false);
       }
     };
@@ -1148,6 +1238,26 @@ class ChatController extends Notifier<ChatState> {
       buf.writeln('## 联网搜索');
       buf.writeln('用户已开启联网搜索:凡涉及最新信息、版本号、新闻、外部文档,'
           '请主动调用 WebSearch 检索,并用 WebFetch 阅读关键页面,不要凭记忆回答时效性问题。');
+    }
+    // 用户导入并勾选的提示词包:固定部分全文注入,按需部分仅注入索引。
+    final pack = await PromptPackService.instance.loadSelected();
+    if (pack.fixed.isNotEmpty) {
+      buf.writeln();
+      buf.writeln('## 补充提示词包(固定注入,按序生效)');
+      for (final s in pack.fixed) {
+        buf.writeln();
+        buf.writeln('### ${s.name}');
+        buf.writeln(s.content);
+      }
+    }
+    if (pack.onDemand.isNotEmpty) {
+      buf.writeln();
+      buf.writeln('## 提示词包索引(按需加载)');
+      buf.writeln('以下提示词文件已入库,未全文注入。当当前任务与其规则相关、'
+          '需要详细指令时,调用 PromptPack 工具传入文件名获取全文:');
+      for (final s in pack.onDemand) {
+        buf.writeln('- ${s.name}:${s.content}');
+      }
     }
     return buf.toString();
   }

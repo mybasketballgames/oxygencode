@@ -13,6 +13,7 @@ import '../terminal/terminal_page.dart';
 import '../update/update_page.dart';
 import 'env_page.dart';
 import 'permission_settings_page.dart';
+import 'prompt_pack_page.dart';
 import 'sandbox_page.dart';
 import 'settings_controller.dart';
 
@@ -143,6 +144,15 @@ class SettingsPage extends ConsumerWidget {
             title: '提示词风格',
             subtitle: '当前:${ref.watch(promptStyleProvider).label} · 查看十类框架',
             onTap: () => _showPromptStyleSheet(context, ref),
+          ),
+          _NavTile(
+            icon: Icons.library_books,
+            title: '提示词包',
+            subtitle: '导入外部 .md 提示词并勾选注入系统提示',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const PromptPackPage()),
+            ),
           ),
           _NavTile(
             icon: Icons.info_outline,

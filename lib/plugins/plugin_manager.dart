@@ -34,6 +34,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../agent/tool_registry.dart';
 import '../agent/tools/tool.dart';
+import '../agent/prompt_pack.dart';
 import '../design/tokens.dart';
 import '../llm/provider_catalog.dart';
 
@@ -187,6 +188,7 @@ class PluginManager {
   Dio? _dio;
   final List<InstalledPlugin> _installed = [];
   bool _loaded = false;
+  bool _packSynced = false;
 
   /// 运行时扩展覆盖(写入 OxyThemeOverrides,UI 层读取)。
   int? get brandColorOverride => OxyThemeOverrides.brandColor;
@@ -231,6 +233,60 @@ class PluginManager {
       }
       _applyExtensions();
     } catch (_) {}
+    // 插件携带的提示词同步进提示词包。
+    try {
+      await syncPromptPack();
+    } catch (_) {}
+  }
+
+  /// 把已安装插件携带的提示词导入提示词包:
+  /// - `prompts/*.md` 全量导入(命名 `<插件id>-<文件名>`);
+  /// - 清单里的 commands 模板各生成一份提示词文件。
+  /// 全部按「按需注入」勾选(仅索引,不占常驻上下文)。幂等,可重复调用。
+  Future<int> syncPromptPack({bool force = false}) async {
+    if (_packSynced && !force) return 0;
+    _packSynced = true;
+    final pack = PromptPackService.instance;
+    final selected = [...await pack.selectedNames()];
+    final selSet = selected.toSet();
+    var changed = false;
+    var count = 0;
+    Future<void> put(String name, String content) async {
+      final isNew = await pack.writeContent(name, content);
+      if (!selSet.contains(name)) {
+        selSet.add(name);
+        changed = true;
+      }
+      if (isNew) changed = true;
+      count++;
+    }
+
+    for (final pl in _installed) {
+      final id = pl.manifest.id;
+      // prompts/*.md
+      final promptsDir = Directory(p.join(pl.dir.path, 'prompts'));
+      if (promptsDir.existsSync()) {
+        for (final f in promptsDir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.toLowerCase().endsWith('.md'))) {
+          try {
+            await put('$id-${p.basename(f.path)}', f.readAsStringSync());
+          } catch (_) {}
+        }
+      }
+      // commands 模板 → 提示词文件。
+      for (final c in pl.manifest.commands) {
+        final name = c['name']?.toString();
+        final template = c['template']?.toString();
+        if (name != null && template != null && template.isNotEmpty) {
+          await put('$id-command-$name.md',
+              '<!--\nname: "插件命令 $name"\ndescription: "插件 $id 的斜杠命令模板"\n-->\n$template');
+        }
+      }
+    }
+    if (changed) await pack.setSelected(selSet.toList());
+    return count;
   }
 
   /// 应用扩展点(主题覆盖、问候语、提示词附加、命令、供应商)。
@@ -356,6 +412,8 @@ class PluginManager {
     }
     _loaded = false;
     await loadInstalled();
+    // 新装插件提示词立即同步进提示词包。
+    await syncPromptPack(force: true);
   }
 
   /// 已安装列表。
@@ -369,6 +427,10 @@ class PluginManager {
       await dir.delete(recursive: true);
     }
     _installed.removeWhere((pl) => pl.manifest.id == id);
+    // 清理该插件导入进提示词包的文件。
+    try {
+      await PromptPackService.instance.removeByPrefix('$id-');
+    } catch (_) {}
     _resetOverrides();
     _applyExtensions();
   }

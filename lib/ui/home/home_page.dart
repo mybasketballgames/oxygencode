@@ -13,6 +13,8 @@ import '../../agent/tools/tool.dart' show TodoItem;
 import '../../design/tokens.dart';
 import '../../llm/protocol.dart';
 import '../../features/chat/chat_controller.dart';
+import '../../features/chat/subagent_runs.dart';
+import 'subagents_page.dart';
 import '../../features/settings/settings_controller.dart';
 import '../../features/settings/settings_page.dart';
 import '../../plugins/plugin_manager.dart' show effectiveGreeting;
@@ -527,6 +529,76 @@ class _TodoCardState extends State<_TodoCard> {
 }
 
 /// 计划折叠卡:嵌在输入区思考按钮上方,默认折叠,可展开/执行/放弃。
+/// 输入框上方子智能体芯片行:展示本会话创建的子代理,点击进入只读详情。
+class _SubagentChipRow extends StatelessWidget {
+  const _SubagentChipRow({required this.runs, required this.p});
+
+  final List<SubagentRun> runs;
+  final OxyPalette p;
+
+  @override
+  Widget build(BuildContext context) {
+    // 最多展示最近 6 条(旧的自动移出)。
+    final shown = runs.length > 6 ? runs.sublist(runs.length - 6) : runs;
+    return SizedBox(
+      height: 30,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: shown.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, i) {
+          final run = shown[i];
+          final color =
+              run.running ? Colors.blue : (run.ok ? Colors.green : Colors.red);
+          return GestureDetector(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => SubagentsPage(initialRunId: run.id),
+              ),
+            ),
+            child: Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: p.surface2,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: run.running
+                      ? OxyColors.brand.withValues(alpha: 0.6)
+                      : Colors.transparent,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.smart_toy_outlined,
+                      size: 12, color: OxyColors.brand),
+                  const SizedBox(width: 5),
+                  Text(run.type,
+                      style:
+                          TextStyle(fontSize: 11, color: p.textPrimary)),
+                  const SizedBox(width: 6),
+                  if (run.running)
+                    const SizedBox(
+                      width: 10,
+                      height: 10,
+                      child:
+                          CircularProgressIndicator(strokeWidth: 1.6),
+                    )
+                  else
+                    Icon(run.ok ? Icons.check_circle : Icons.error,
+                        size: 12, color: color),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 class _PlanFoldCard extends StatefulWidget {
   const _PlanFoldCard({
     required this.plan,
@@ -1264,6 +1336,7 @@ class _ComposerState extends ConsumerState<_Composer> {
     final contextLimit = ref.watch(contextLimitProvider);
     final planMode = ref.watch(permissionModeProvider) == PermissionMode.plan;
     final planText = ref.watch(planApprovalProvider);
+    final subRuns = ref.watch(subagentRunsProvider);
     final busy = streaming || compacting;
     final hasContent = _textCtrl.text.trim().isNotEmpty || _attachments.isNotEmpty;
     final thinkingLabel = thinkingLevel == 0
@@ -1396,6 +1469,11 @@ class _ComposerState extends ConsumerState<_Composer> {
             ],
           ),
           const SizedBox(height: 8),
+          // 子智能体芯片行(输入框上方,点击进入只读详情界面)。
+          if (subRuns.isNotEmpty) ...[
+            _SubagentChipRow(runs: subRuns, p: p),
+            const SizedBox(height: 8),
+          ],
           // 输入框 + 三按钮(左:上下文圆圈;中:上传;右:发送)。
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,

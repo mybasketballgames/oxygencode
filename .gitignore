@@ -48,3 +48,5 @@ app.*.map.json
 rust/target/
 Cargo.lock
 
+# 独立提示词仓库(自行 git 管理)
+oxy-prompts/
