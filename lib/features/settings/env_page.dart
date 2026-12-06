@@ -15,6 +15,69 @@ class LinuxEnvPage extends ConsumerStatefulWidget {
 
 class _LinuxEnvPageState extends ConsumerState<LinuxEnvPage> {
   bool _installing = false;
+  final _prootCtrl = TextEditingController();
+  final _rootfsCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSources();
+  }
+
+  Future<void> _loadSources() async {
+    final manager = LinuxEnvManager.instance;
+    final proot = await manager.prootUrl();
+    final rootfs = await manager.rootfsUrl();
+    if (!mounted) return;
+    setState(() {
+      _prootCtrl.text = proot;
+      _rootfsCtrl.text = rootfs;
+    });
+  }
+
+  @override
+  void dispose() {
+    _prootCtrl.dispose();
+    _rootfsCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveSources() async {
+    await LinuxEnvManager.instance.setSources(
+      prootUrl: _prootCtrl.text,
+      rootfsUrl: _rootfsCtrl.text,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('下载源已保存,下次安装时生效')));
+  }
+
+  Future<void> _reinstall() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('重新安装 Linux 环境'),
+        content: const Text('将删除当前 proot 与 Ubuntu rootfs 后重新下载,工作区文件不受影响。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: OxyColors.brand),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('重新安装'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _installing = true);
+    await LinuxEnvManager.instance.reset();
+    await LinuxEnvManager.instance.install();
+    if (mounted) setState(() => _installing = false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +91,9 @@ class _LinuxEnvPageState extends ConsumerState<LinuxEnvPage> {
         children: [
           _statusCard(env, p),
           const SizedBox(height: 16),
+          _sourceCard(p),
+          const SizedBox(height: 16),
+          if (env.ready && !_installing) _reinstallButton(p),
           if (!env.ready && !_installing) _installButton(),
           if (_installing && (env.progress > 0))
             Column(
@@ -51,11 +117,14 @@ class _LinuxEnvPageState extends ConsumerState<LinuxEnvPage> {
           ],
           const SizedBox(height: 24),
           if (env.ready) ...[
-            Text('运行时(可选安装)',
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: p.textPrimary)),
+            Text(
+              '运行时(可选安装)',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: p.textPrimary,
+              ),
+            ),
             const SizedBox(height: 8),
             Text(
               '在 Ubuntu 环境内通过 apt 安装;首次会先执行 apt update,耗时可观数分钟。',
@@ -63,37 +132,44 @@ class _LinuxEnvPageState extends ConsumerState<LinuxEnvPage> {
             ),
             const SizedBox(height: 12),
             _RuntimeTile(
-                icon: Icons.code,
-                name: 'Node.js + npm',
-                cmd: 'apt-get update && apt-get install -y nodejs npm',
-                p: p),
+              icon: Icons.code,
+              name: 'Node.js + npm',
+              cmd: 'apt-get update && apt-get install -y nodejs npm',
+              p: p,
+            ),
             _RuntimeTile(
-                icon: Icons.terminal,
-                name: 'Python 3 + pip',
-                cmd: 'apt-get update && apt-get install -y python3 python3-pip',
-                p: p),
+              icon: Icons.terminal,
+              name: 'Python 3 + pip',
+              cmd: 'apt-get update && apt-get install -y python3 python3-pip',
+              p: p,
+            ),
             _RuntimeTile(
-                icon: Icons.build,
-                name: '基础构建工具 (git/curl/build-essential)',
-                cmd:
-                    'apt-get update && apt-get install -y git curl build-essential ca-certificates',
-                p: p),
+              icon: Icons.build,
+              name: '基础构建工具 (git/curl/build-essential)',
+              cmd:
+                  'apt-get update && apt-get install -y git curl build-essential ca-certificates',
+              p: p,
+            ),
             _RuntimeTile(
-                icon: Icons.all_inclusive,
-                name: 'Rust (rustup)',
-                cmd:
-                    'apt-get update && apt-get install -y curl && curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal',
-                p: p),
+              icon: Icons.all_inclusive,
+              name: 'Rust (rustup)',
+              cmd:
+                  'apt-get update && apt-get install -y curl && curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal',
+              p: p,
+            ),
             _RuntimeTile(
-                icon: Icons.bolt,
-                name: 'Go',
-                cmd: 'apt-get update && apt-get install -y golang-go',
-                p: p),
+              icon: Icons.bolt,
+              name: 'Go',
+              cmd: 'apt-get update && apt-get install -y golang-go',
+              p: p,
+            ),
             _RuntimeTile(
-                icon: Icons.coffee,
-                name: 'OpenJDK 17',
-                cmd: 'apt-get update && apt-get install -y openjdk-17-jdk-headless',
-                p: p),
+              icon: Icons.coffee,
+              name: 'OpenJDK 17',
+              cmd:
+                  'apt-get update && apt-get install -y openjdk-17-jdk-headless',
+              p: p,
+            ),
             const SizedBox(height: 16),
             _openTerminalButton(p),
           ],
@@ -127,9 +203,10 @@ class _LinuxEnvPageState extends ConsumerState<LinuxEnvPage> {
                 Text(
                   ok ? 'Ubuntu 24.04 环境就绪' : env.phase.label,
                   style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: p.textPrimary),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: p.textPrimary,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -156,6 +233,93 @@ class _LinuxEnvPageState extends ConsumerState<LinuxEnvPage> {
         await LinuxEnvManager.instance.install();
         if (mounted) setState(() => _installing = false);
       },
+    );
+  }
+
+  Widget _reinstallButton(OxyPalette p) {
+    return OutlinedButton.icon(
+      icon: const Icon(Icons.restart_alt),
+      label: const Text('重新安装 Linux 环境'),
+      style: OutlinedButton.styleFrom(foregroundColor: p.textPrimary),
+      onPressed: _installing ? null : _reinstall,
+    );
+  }
+
+  /// 自定义下载源:留空表示恢复内置默认候选列表。
+  Widget _sourceCard(OxyPalette p) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: p.surface1,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.link, size: 18, color: OxyColors.brand),
+              const SizedBox(width: 8),
+              Text(
+                '下载源(可选)',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: p.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '填写完整直链;自定义源优先尝试,失败后自动回退到内置镜像。留空即恢复默认。',
+            style: TextStyle(fontSize: 11, height: 1.5, color: p.textTertiary),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _prootCtrl,
+            decoration: const InputDecoration(
+              labelText: 'proot 下载地址',
+              hintText: 'https://…/proot-v5.3.0-aarch64-static',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            keyboardType: TextInputType.url,
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _rootfsCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Ubuntu rootfs 下载地址',
+              hintText: 'https://…/ubuntu-base-24.04.3-base-arm64.tar.gz',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            keyboardType: TextInputType.url,
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(backgroundColor: p.surface2),
+                icon: const Icon(Icons.save_outlined, size: 16),
+                label: const Text('保存下载源'),
+                onPressed: _saveSources,
+              ),
+              const SizedBox(width: 10),
+              TextButton(
+                onPressed: () async {
+                  _prootCtrl.clear();
+                  _rootfsCtrl.clear();
+                  await _saveSources();
+                },
+                child: const Text('恢复默认'),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

@@ -57,8 +57,9 @@ class TodoRefreshNotifier extends Notifier<int> {
   void refresh() => state = state + 1;
 }
 
-final todoRefreshProvider =
-    NotifierProvider<TodoRefreshNotifier, int>(TodoRefreshNotifier.new);
+final todoRefreshProvider = NotifierProvider<TodoRefreshNotifier, int>(
+  TodoRefreshNotifier.new,
+);
 
 /// AI 自动拟标题开关(持久化)。
 class AutoTitleNotifier extends Notifier<bool> {
@@ -75,13 +76,15 @@ class AutoTitleNotifier extends Notifier<bool> {
 
   void set(bool value) {
     state = value;
-    SharedPreferences.getInstance()
-        .then((p) => p.setBool('oxy.autoTitle', value));
+    SharedPreferences.getInstance().then(
+      (p) => p.setBool('oxy.autoTitle', value),
+    );
   }
 }
 
-final autoTitleEnabledProvider =
-    NotifierProvider<AutoTitleNotifier, bool>(AutoTitleNotifier.new);
+final autoTitleEnabledProvider = NotifierProvider<AutoTitleNotifier, bool>(
+  AutoTitleNotifier.new,
+);
 
 /// 提示词风格开关(持久化)。
 class PromptStyleNotifier extends Notifier<PromptStyle> {
@@ -102,13 +105,15 @@ class PromptStyleNotifier extends Notifier<PromptStyle> {
 
   void set(PromptStyle style) {
     state = style;
-    SharedPreferences.getInstance()
-        .then((p) => p.setString('oxy.promptStyle', style.name));
+    SharedPreferences.getInstance().then(
+      (p) => p.setString('oxy.promptStyle', style.name),
+    );
   }
 }
 
-final promptStyleProvider =
-    NotifierProvider<PromptStyleNotifier, PromptStyle>(PromptStyleNotifier.new);
+final promptStyleProvider = NotifierProvider<PromptStyleNotifier, PromptStyle>(
+  PromptStyleNotifier.new,
+);
 
 /// 工具详情展示模式:false=默认折叠,true=默认展开。
 class ToolDetailExpandNotifier extends Notifier<bool> {
@@ -125,14 +130,16 @@ class ToolDetailExpandNotifier extends Notifier<bool> {
 
   void set(bool value) {
     state = value;
-    SharedPreferences.getInstance()
-        .then((p) => p.setBool('oxy.toolDetailExpand', value));
+    SharedPreferences.getInstance().then(
+      (p) => p.setBool('oxy.toolDetailExpand', value),
+    );
   }
 }
 
 final toolDetailExpandProvider =
     NotifierProvider<ToolDetailExpandNotifier, bool>(
-        ToolDetailExpandNotifier.new);
+      ToolDetailExpandNotifier.new,
+    );
 
 /// 聊天页整体状态。
 class ChatState {
@@ -174,21 +181,21 @@ class ChatState {
     String? sessionTitle,
     int? queuedCount,
     int? reconnecting,
-  }) =>
-      ChatState(
-        messages: messages ?? this.messages,
-        liveTools: liveTools ?? this.liveTools,
-        status: status ?? this.status,
-        error: clearError ? null : (error ?? this.error),
-        sessionId: sessionId ?? this.sessionId,
-        sessionTitle: sessionTitle ?? this.sessionTitle,
-        queuedCount: queuedCount ?? this.queuedCount,
-        reconnecting: reconnecting ?? this.reconnecting,
-      );
+  }) => ChatState(
+    messages: messages ?? this.messages,
+    liveTools: liveTools ?? this.liveTools,
+    status: status ?? this.status,
+    error: clearError ? null : (error ?? this.error),
+    sessionId: sessionId ?? this.sessionId,
+    sessionTitle: sessionTitle ?? this.sessionTitle,
+    queuedCount: queuedCount ?? this.queuedCount,
+    reconnecting: reconnecting ?? this.reconnecting,
+  );
 }
 
 /// OxygenCode 基础系统提示词(原创实现)。
-const String kBaseSystemPrompt = '你是 OxygenCode,运行在安卓设备上的 AI 编程智能体。\n'
+const String kBaseSystemPrompt =
+    '你是 OxygenCode,运行在安卓设备上的 AI 编程智能体。\n'
     '【工作方式】先理解任务;需要信息时用只读工具(Read/Glob/Grep/WebFetch 等)查看;'
     '修改文件前先阅读相关内容;一次只做必要修改;完成后自我检查。\n'
     '任务复杂或步骤多时,先用 TaskCreate 建立任务清单,随执行用 TaskUpdate 更新状态。\n'
@@ -226,13 +233,15 @@ class ThinkingLevelNotifier extends Notifier<int> {
   void set(int level) {
     if (level < 0 || level >= labels.length) return;
     state = level;
-    SharedPreferences.getInstance()
-        .then((p) => p.setInt('oxy.thinkingLevel', level));
+    SharedPreferences.getInstance().then(
+      (p) => p.setInt('oxy.thinkingLevel', level),
+    );
   }
 }
 
-final thinkingLevelProvider =
-    NotifierProvider<ThinkingLevelNotifier, int>(ThinkingLevelNotifier.new);
+final thinkingLevelProvider = NotifierProvider<ThinkingLevelNotifier, int>(
+  ThinkingLevelNotifier.new,
+);
 
 /// 上下文额度(自动 compact 阈值,token):按主流模型窗口档位设置。
 class ContextLimitNotifier extends Notifier<int> {
@@ -252,13 +261,13 @@ class ContextLimitNotifier extends Notifier<int> {
   ];
 
   static String labelOf(int v) => switch (v) {
-        131072 => '128K',
-        307200 => '300K',
-        614400 => '600K',
-        983040 => '960K',
-        1048576 => '1M',
-        _ => '${v ~/ 1000}K',
-      };
+    131072 => '128K',
+    307200 => '300K',
+    614400 => '600K',
+    983040 => '960K',
+    1048576 => '1M',
+    _ => '${v ~/ 1000}K',
+  };
 
   Future<void> _load() async {
     try {
@@ -271,13 +280,15 @@ class ContextLimitNotifier extends Notifier<int> {
   void set(int value) {
     if (!options.contains(value)) return;
     state = value;
-    SharedPreferences.getInstance()
-        .then((p) => p.setInt('oxy.contextLimit', value));
+    SharedPreferences.getInstance().then(
+      (p) => p.setInt('oxy.contextLimit', value),
+    );
   }
 }
 
-final contextLimitProvider =
-    NotifierProvider<ContextLimitNotifier, int>(ContextLimitNotifier.new);
+final contextLimitProvider = NotifierProvider<ContextLimitNotifier, int>(
+  ContextLimitNotifier.new,
+);
 
 /// 联网搜索胶囊开关(开启后在系统提示词中引导模型主动调用 WebSearch/WebFetch)。
 class WebSearchToggleNotifier extends Notifier<bool> {
@@ -296,12 +307,16 @@ class WebSearchToggleNotifier extends Notifier<bool> {
 
   void toggle() {
     state = !state;
-    SharedPreferences.getInstance().then((p) => p.setBool('oxy.webSearch', state));
+    SharedPreferences.getInstance().then(
+      (p) => p.setBool('oxy.webSearch', state),
+    );
   }
 }
 
 final webSearchEnabledProvider =
-    NotifierProvider<WebSearchToggleNotifier, bool>(WebSearchToggleNotifier.new);
+    NotifierProvider<WebSearchToggleNotifier, bool>(
+      WebSearchToggleNotifier.new,
+    );
 
 /// 权限模式(计划模式胶囊 / 设置页都可切换;默认值持久化)。
 class PermissionModeNotifier extends Notifier<PermissionMode> {
@@ -326,8 +341,9 @@ class PermissionModeNotifier extends Notifier<PermissionMode> {
 
   void set(PermissionMode mode) {
     state = mode;
-    SharedPreferences.getInstance()
-        .then((p) => p.setString('oxy.permissionMode', mode.name));
+    SharedPreferences.getInstance().then(
+      (p) => p.setString('oxy.permissionMode', mode.name),
+    );
   }
 
   void togglePlan() => state = state == PermissionMode.plan
@@ -372,11 +388,13 @@ class AllowedPrefixesNotifier extends Notifier<List<String>> {
 
 final allowedPrefixesProvider =
     NotifierProvider<AllowedPrefixesNotifier, List<String>>(
-        AllowedPrefixesNotifier.new);
+      AllowedPrefixesNotifier.new,
+    );
 
 final permissionModeProvider =
     NotifierProvider<PermissionModeNotifier, PermissionMode>(
-        PermissionModeNotifier.new);
+      PermissionModeNotifier.new,
+    );
 
 /// 待审批的权限请求(UI 弹审批卡)。
 class PendingApproval {
@@ -400,7 +418,8 @@ class PendingApprovalNotifier extends Notifier<PendingApproval?> {
 
 final pendingApprovalProvider =
     NotifierProvider<PendingApprovalNotifier, PendingApproval?>(
-        PendingApprovalNotifier.new);
+      PendingApprovalNotifier.new,
+    );
 
 /// 全局工具注册表(含 Task 子代理派发;插件/动态/MCP 工具向其注册)。
 final toolRegistryProvider = Provider<ToolRegistry>((ref) {
@@ -415,8 +434,9 @@ class PlanApprovalNotifier extends Notifier<String?> {
   void set(String? value) => state = value;
 }
 
-final planApprovalProvider =
-    NotifierProvider<PlanApprovalNotifier, String?>(PlanApprovalNotifier.new);
+final planApprovalProvider = NotifierProvider<PlanApprovalNotifier, String?>(
+  PlanApprovalNotifier.new,
+);
 
 /// Shell 执行器:Linux 环境就绪时走 proot Ubuntu,否则不可用兜底。
 final shellRunnerProvider = Provider<ShellRunner>((ref) {
@@ -468,12 +488,13 @@ class SessionsListNotifier extends Notifier<List<SessionMeta>> {
 
 final sessionsListProvider =
     NotifierProvider<SessionsListNotifier, List<SessionMeta>>(
-        SessionsListNotifier.new);
+      SessionsListNotifier.new,
+    );
 
 /// 聊天控制器。
 class ChatController extends Notifier<ChatState> {
   StreamSubscription<AgentEvent>? _sub;
-  final List<String> _queue = [];
+  final List<({String text, List<ChatAttachment> attachments})> _queue = [];
   SubagentRunnerHolder? _subagentHolder;
 
   @override
@@ -487,13 +508,17 @@ class ChatController extends Notifier<ChatState> {
   // ---------- 公开操作 ----------
 
   /// 发送一条用户消息(或斜杠命令)。忙碌时自动排队,当前轮结束后依次发送。
-  Future<void> send(String text, {int attempt = 0}) async {
+  Future<void> send(
+    String text, {
+    int attempt = 0,
+    List<ChatAttachment> attachments = const [],
+  }) async {
     final content = text.trim();
-    if (content.isEmpty) return;
+    if (content.isEmpty && attachments.isEmpty) return;
 
     // 忙碌:入队,等当前轮结束后自动发送(对话排队)。
     if (state.status != ChatStatus.idle) {
-      _queue.add(content);
+      _queue.add((text: content, attachments: attachments));
       state = state.copyWith(queuedCount: _queue.length);
       return;
     }
@@ -508,9 +533,10 @@ class ChatController extends Notifier<ChatState> {
         break;
       }
       state = state.copyWith(
-          messages: trimmed,
-          reconnecting: attempt,
-          error: '连接中断,正在自动重连($attempt/3)…');
+        messages: trimmed,
+        reconnecting: attempt,
+        error: '连接中断,正在自动重连($attempt/3)…',
+      );
     }
 
     if (content.startsWith('/')) {
@@ -547,7 +573,11 @@ class ChatController extends Notifier<ChatState> {
     state = state.copyWith(
       messages: [
         ...effectiveHistory,
-        ChatMessage(role: ChatRole.user, content: content),
+        ChatMessage(
+          role: ChatRole.user,
+          content: content,
+          attachments: attachments.isEmpty ? null : attachments,
+        ),
       ],
       status: ChatStatus.streaming,
       clearError: true,
@@ -575,28 +605,35 @@ class ChatController extends Notifier<ChatState> {
       systemPrompt: await _buildSystemPromptAsync(services, memory),
       readOnlyOnly: planMode,
       thinkingBudget:
-          thinkingLevel > 0 &&
-                  config.protocol == ProviderProtocol.anthropic
-              ? ThinkingLevelNotifier.budgets[thinkingLevel]
-              : null,
+          thinkingLevel > 0 && config.protocol == ProviderProtocol.anthropic
+          ? ThinkingLevelNotifier.budgets[thinkingLevel]
+          : null,
       hooks: hooks,
     )..asker = _askPermission;
 
     _sub?.cancel();
-    _sub = loop.run(effectiveHistory, content).listen(
+    _sub = loop
+        .run(effectiveHistory, content, attachments: attachments)
+        .listen(
           (event) => _onAgentEvent(event),
           onError: (Object e) {
             _sub?.cancel();
             if (attempt < 2) {
               // 断网/流失败自动重连,最多 3 次。
-              Future<void>.delayed(Duration(seconds: 1 + attempt))
-                  .then((_) => send(content, attempt: attempt + 1));
+              Future<void>.delayed(Duration(seconds: 1 + attempt)).then(
+                (_) => send(
+                  content,
+                  attempt: attempt + 1,
+                  attachments: attachments,
+                ),
+              );
               return;
             }
             state = state.copyWith(
-                status: ChatStatus.idle,
-                reconnecting: 0,
-                error: '连接失败(已自动重连 3 次):$e');
+              status: ChatStatus.idle,
+              reconnecting: 0,
+              error: '连接失败(已自动重连 3 次):$e',
+            );
             _saveSession();
             _endKeepAlive();
             _dequeue();
@@ -604,9 +641,10 @@ class ChatController extends Notifier<ChatState> {
           onDone: () {
             if (state.status == ChatStatus.streaming) {
               state = state.copyWith(
-                  status: ChatStatus.idle,
-                  reconnecting: 0,
-                  clearError: true);
+                status: ChatStatus.idle,
+                reconnecting: 0,
+                clearError: true,
+              );
               _saveSession();
             }
             _endKeepAlive();
@@ -647,7 +685,7 @@ class ChatController extends Notifier<ChatState> {
     if (_queue.isEmpty) return;
     final next = _queue.removeAt(0);
     state = state.copyWith(queuedCount: _queue.length);
-    Future.microtask(() => send(next));
+    Future.microtask(() => send(next.text, attachments: next.attachments));
   }
 
   /// 清空排队消息。
@@ -671,10 +709,12 @@ class ChatController extends Notifier<ChatState> {
     if (lastUserIdx == null) return;
     final text = msgs[lastUserIdx].content;
     if (text.startsWith('/')) return;
+    final attachments =
+        msgs[lastUserIdx].attachments ?? const <ChatAttachment>[];
     msgs.removeRange(lastUserIdx, msgs.length);
     state = state.copyWith(messages: msgs, clearError: true);
     _saveSession();
-    await send(text);
+    await send(text, attachments: attachments);
   }
 
   /// 中断当前执行。
@@ -892,12 +932,10 @@ class ChatController extends Notifier<ChatState> {
       }
 
       try {
-        final defs =
-            await loadSubagents(services.workspace.rootPath);
+        final defs = await loadSubagents(services.workspace.rootPath);
         final def = defs.where((d) => d.name == type).firstOrNull;
         if (def == null) {
-          runs.finishRun(runId, ok: false,
-              summary: '未找到子代理类型 [$type]');
+          runs.finishRun(runId, ok: false, summary: '未找到子代理类型 [$type]');
           return TaskOutcome(
             text: '未找到子代理类型 [$type]。可用: ${defs.map((d) => d.name).join("、")}',
             ok: false,
@@ -916,7 +954,9 @@ class ChatController extends Notifier<ChatState> {
           registry: subRegistry,
           services: services,
           permissionManager: PermissionManager(
-            mode: def.readOnly ? PermissionMode.plan : PermissionMode.bypassPermissions,
+            mode: def.readOnly
+                ? PermissionMode.plan
+                : PermissionMode.bypassPermissions,
           ),
           systemPrompt: '${def.prompt}\n\n${await _envSection(services)}',
           readOnlyOnly: def.readOnly,
@@ -935,27 +975,28 @@ class ChatController extends Notifier<ChatState> {
                 }
               case ChatRole.assistant:
                 if (m.content.trim().isNotEmpty) {
-                  out.add(
-                      SubagentTurn(role: 'assistant', text: m.content));
+                  out.add(SubagentTurn(role: 'assistant', text: m.content));
                 }
-                for (final tc
-                    in m.toolCalls ?? const <ToolCallRequest>[]) {
-                  out.add(SubagentTurn(
-                    role: 'tool',
-                    tool: tc.name,
-                    text: '参数: ${brief(tc.argumentsJson)}',
-                  ));
+                for (final tc in m.toolCalls ?? const <ToolCallRequest>[]) {
+                  out.add(
+                    SubagentTurn(
+                      role: 'tool',
+                      tool: tc.name,
+                      text: '参数: ${brief(tc.argumentsJson)}',
+                    ),
+                  );
                 }
               case ChatRole.tool:
-                for (final tr
-                    in m.toolResults ?? const <ToolResultPayload>[]) {
-                  out.add(SubagentTurn(
-                    role: 'tool',
-                    tool: tr.toolName,
-                    text:
-                        '→ ${tr.isError ? "失败" : "完成"}: ${brief(tr.content)}',
-                    isError: tr.isError,
-                  ));
+                for (final tr in m.toolResults ?? const <ToolResultPayload>[]) {
+                  out.add(
+                    SubagentTurn(
+                      role: 'tool',
+                      tool: tr.toolName,
+                      text:
+                          '→ ${tr.isError ? "失败" : "完成"}: ${brief(tr.content)}',
+                      isError: tr.isError,
+                    ),
+                  );
                 }
               case ChatRole.system:
                 break;
@@ -973,24 +1014,32 @@ class ChatController extends Notifier<ChatState> {
             case AgentToolStarted(:final tool, :final summary):
               flushText(force: true);
               runs.appendTurn(
-                  runId,
-                  SubagentTurn(
-                      role: 'tool',
-                      tool: tool,
-                      text: '参数: ${brief(summary)}',
-                      running: true));
+                runId,
+                SubagentTurn(
+                  role: 'tool',
+                  tool: tool,
+                  text: '参数: ${brief(summary)}',
+                  running: true,
+                ),
+              );
             case AgentToolFinished(
-                :final tool,
-                :final ok,
-                :final outputPreview
-              ):
+              :final tool,
+              :final ok,
+              :final outputPreview,
+            ):
               flushText(force: true);
               runs.completeToolTurn(runId, tool, outputPreview, ok: ok);
             case AgentToolDenied(:final tool):
               flushText(force: true);
-              runs.appendTurn(runId,
-                  SubagentTurn(role: 'tool', tool: tool, text: '→ 权限拒绝',
-                      isError: true));
+              runs.appendTurn(
+                runId,
+                SubagentTurn(
+                  role: 'tool',
+                  tool: tool,
+                  text: '→ 权限拒绝',
+                  isError: true,
+                ),
+              );
             case AgentCompleted():
               buf.write(ev.text);
               flushText(force: true);
@@ -1004,9 +1053,7 @@ class ChatController extends Notifier<ChatState> {
               break;
           }
         }
-        return TaskOutcome(
-          text: buf.isEmpty ? '(子代理未返回文本)' : buf.toString(),
-        );
+        return TaskOutcome(text: buf.isEmpty ? '(子代理未返回文本)' : buf.toString());
       } catch (e) {
         runs.finishRun(runId, ok: false, summary: '子代理执行异常:$e');
         return TaskOutcome(text: '子代理执行异常:$e', ok: false);
@@ -1034,11 +1081,15 @@ class ChatController extends Notifier<ChatState> {
 
   Future<PermissionDecision> _askPermission(PermissionRequest req) {
     final completer = Completer<PermissionDecision>();
-    ref.read(pendingApprovalProvider.notifier).set(PendingApproval(
-          tool: req.tool,
-          summary: req.summary,
-          completer: completer,
-        ));
+    ref
+        .read(pendingApprovalProvider.notifier)
+        .set(
+          PendingApproval(
+            tool: req.tool,
+            summary: req.summary,
+            completer: completer,
+          ),
+        );
     return completer.future.then((d) {
       ref.read(pendingApprovalProvider.notifier).set(null);
       return d;
@@ -1083,8 +1134,7 @@ class ChatController extends Notifier<ChatState> {
         _notice('插件市场位于:设置 → 插件(GitHub oxy-* 仓库)。');
       default:
         // 先查插件命令,再查工作区自定义命令。
-        final pluginTemplate =
-            PluginManager.instance.customCommands[name];
+        final pluginTemplate = PluginManager.instance.customCommands[name];
         if (pluginTemplate != null) {
           await send(pluginTemplate.replaceAll(r'$ARGUMENTS', args));
           return;
@@ -1181,13 +1231,15 @@ class ChatController extends Notifier<ChatState> {
     // system 消息仅用于 UI 分块/压缩断点;发给模型时转成 user 文本,
     // 否则断点摘要会丢失(用户消息仍原文保留)。
     final msgs = messages
-        .map((m) => ChatMessage(
-              role: m.role == ChatRole.system ? ChatRole.user : m.role,
-              content: m.content,
-              thinking: m.thinking,
-              toolCalls: m.toolCalls,
-              toolResults: m.toolResults,
-            ))
+        .map(
+          (m) => ChatMessage(
+            role: m.role == ChatRole.system ? ChatRole.user : m.role,
+            content: m.content,
+            thinking: m.thinking,
+            toolCalls: m.toolCalls,
+            toolResults: m.toolResults,
+          ),
+        )
         .toList();
     while (msgs.isNotEmpty &&
         msgs.last.role == ChatRole.assistant &&
@@ -1210,10 +1262,15 @@ class ChatController extends Notifier<ChatState> {
   }
 
   Future<String> _buildSystemPromptAsync(
-      AgentServices services, MemoryManager memory) async {
+    AgentServices services,
+    MemoryManager memory,
+  ) async {
     final style = ref.read(promptStyleProvider);
     final buf = StringBuffer(
-        style == PromptStyle.claudeLike ? PromptSections.claudeLike() : kBaseSystemPrompt);
+      style == PromptStyle.claudeLike
+          ? PromptSections.claudeLike()
+          : kBaseSystemPrompt,
+    );
     buf.writeln(await _envSection(services));
     final oxy = memory.load();
     if (oxy != null) {
@@ -1236,8 +1293,10 @@ class ChatController extends Notifier<ChatState> {
     if (ref.read(webSearchEnabledProvider)) {
       buf.writeln();
       buf.writeln('## 联网搜索');
-      buf.writeln('用户已开启联网搜索:凡涉及最新信息、版本号、新闻、外部文档,'
-          '请主动调用 WebSearch 检索,并用 WebFetch 阅读关键页面,不要凭记忆回答时效性问题。');
+      buf.writeln(
+        '用户已开启联网搜索:凡涉及最新信息、版本号、新闻、外部文档,'
+        '请主动调用 WebSearch 检索,并用 WebFetch 阅读关键页面,不要凭记忆回答时效性问题。',
+      );
     }
     // 用户导入并勾选的提示词包:固定部分全文注入,按需部分仅注入索引。
     final pack = await PromptPackService.instance.loadSelected();
@@ -1253,8 +1312,10 @@ class ChatController extends Notifier<ChatState> {
     if (pack.onDemand.isNotEmpty) {
       buf.writeln();
       buf.writeln('## 提示词包索引(按需加载)');
-      buf.writeln('以下提示词文件已入库,未全文注入。当当前任务与其规则相关、'
-          '需要详细指令时,调用 PromptPack 工具传入文件名获取全文:');
+      buf.writeln(
+        '以下提示词文件已入库,未全文注入。当当前任务与其规则相关、'
+        '需要详细指令时,调用 PromptPack 工具传入文件名获取全文:',
+      );
       for (final s in pack.onDemand) {
         buf.writeln('- ${s.name}:${s.content}');
       }
@@ -1266,8 +1327,7 @@ class ChatController extends Notifier<ChatState> {
     final buf = StringBuffer();
     buf.writeln('## 运行环境');
     buf.writeln('- 工作区目录:${services.workspace.rootPath}');
-    buf.writeln(
-        '- 平台:Android(文件工具被限制在工作区内;Bash 运行于内置 Ubuntu 环境)');
+    buf.writeln('- 平台:Android(文件工具被限制在工作区内;Bash 运行于内置 Ubuntu 环境)');
     buf.writeln('- 当前时间:${DateTime.now().toIso8601String()}');
     return buf.toString();
   }
@@ -1305,8 +1365,10 @@ class ChatController extends Notifier<ChatState> {
             .trim()
             .split('\n')
             .first;
-        lines.add('- $name:${desc?.isNotEmpty == true ? desc : firstText}'
-            '(详情读取 ${f.path})');
+        lines.add(
+          '- $name:${desc?.isNotEmpty == true ? desc : firstText}'
+          '(详情读取 ${f.path})',
+        );
       }
       return lines.isEmpty
           ? null
@@ -1329,7 +1391,8 @@ class ChatController extends Notifier<ChatState> {
         messages: [
           ChatMessage(
             role: ChatRole.user,
-            content: '请为下面这条用户消息生成一个不超过 16 个字的中文会话标题。'
+            content:
+                '请为下面这条用户消息生成一个不超过 16 个字的中文会话标题。'
                 '只输出标题本身,不要引号、解释或标点。\n\n$firstUser',
           ),
         ],
@@ -1377,5 +1440,6 @@ class ChatController extends Notifier<ChatState> {
   }
 }
 
-final chatControllerProvider =
-    NotifierProvider<ChatController, ChatState>(ChatController.new);
+final chatControllerProvider = NotifierProvider<ChatController, ChatState>(
+  ChatController.new,
+);

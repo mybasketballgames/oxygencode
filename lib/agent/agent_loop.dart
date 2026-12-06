@@ -118,9 +118,17 @@ class AgentLoop {
   /// 返回结束后的事件流(包含增量与终态)。
   Stream<AgentEvent> run(
     List<ChatMessage> history,
-    String userText,
-  ) async* {
-    final messages = [...history, ChatMessage(role: ChatRole.user, content: userText)];
+    String userText, {
+    List<ChatAttachment> attachments = const [],
+  }) async* {
+    final messages = [
+      ...history,
+      ChatMessage(
+        role: ChatRole.user,
+        content: userText,
+        attachments: attachments.isEmpty ? null : attachments,
+      ),
+    ];
     final specs = registry.specs(readOnlyOnly: readOnlyOnly);
     final signatureCounts = <String, int>{};
 
@@ -211,12 +219,14 @@ class AgentLoop {
         final summary = _summarize(call);
 
         if (tool == null) {
-          results.add(ToolResultPayload(
-            toolCallId: call.id,
-            toolName: call.name,
-            content: '未找到工具:${call.name}',
-            isError: true,
-          ));
+          results.add(
+            ToolResultPayload(
+              toolCallId: call.id,
+              toolName: call.name,
+              content: '未找到工具:${call.name}',
+              isError: true,
+            ),
+          );
           yield AgentToolFinished(
             tool: call.name,
             ok: false,
@@ -226,26 +236,31 @@ class AgentLoop {
         }
 
         if (readOnlyOnly && !tool.readOnly) {
-          results.add(ToolResultPayload(
-            toolCallId: call.id,
-            toolName: call.name,
-            content: '计划模式下只允许只读工具;请先产出计划等待用户批准。',
-            isError: true,
-          ));
+          results.add(
+            ToolResultPayload(
+              toolCallId: call.id,
+              toolName: call.name,
+              content: '计划模式下只允许只读工具;请先产出计划等待用户批准。',
+              isError: true,
+            ),
+          );
           yield AgentToolDenied(tool: call.name);
           continue;
         }
 
         // PreToolUse Hook 拦截。
-        final verdict = hooks?.preToolCheck(call.name, summary) ??
+        final verdict =
+            hooks?.preToolCheck(call.name, summary) ??
             const HookVerdict(blocked: false);
         if (verdict.blocked) {
-          results.add(ToolResultPayload(
-            toolCallId: call.id,
-            toolName: call.name,
-            content: verdict.message,
-            isError: true,
-          ));
+          results.add(
+            ToolResultPayload(
+              toolCallId: call.id,
+              toolName: call.name,
+              content: verdict.message,
+              isError: true,
+            ),
+          );
           yield AgentToolDenied(tool: call.name);
           continue;
         }
@@ -257,15 +272,21 @@ class AgentLoop {
             trimmedArgs != '{}' &&
             trimmedArgs != 'null' &&
             callArgs.isEmpty) {
-          results.add(ToolResultPayload(
-            toolCallId: call.id,
-            toolName: call.name,
-            content: '参数 JSON 解析失败,原始参数为:${_clip(trimmedArgs, 300)}。'
-                '请输出单个合法 JSON 对象,参数名以该工具声明的 Schema 为准。',
-            isError: true,
-          ));
+          results.add(
+            ToolResultPayload(
+              toolCallId: call.id,
+              toolName: call.name,
+              content:
+                  '参数 JSON 解析失败,原始参数为:${_clip(trimmedArgs, 300)}。'
+                  '请输出单个合法 JSON 对象,参数名以该工具声明的 Schema 为准。',
+              isError: true,
+            ),
+          );
           yield AgentToolFinished(
-              tool: call.name, ok: false, outputPreview: '参数 JSON 解析失败');
+            tool: call.name,
+            ok: false,
+            outputPreview: '参数 JSON 解析失败',
+          );
           continue;
         }
 
@@ -276,18 +297,22 @@ class AgentLoop {
         signatureCounts[signature] = repeatCount;
         var repeatHint = '';
         if (repeatCount >= 3) {
-          results.add(ToolResultPayload(
-            toolCallId: call.id,
-            toolName: call.name,
-            content: '同一工具与相同参数已连续重复调用 3 次,为避免死循环已中止本次任务。'
-                '请停止重试;向用户说明卡住的原因(如缺少权限、环境未安装、参数要求不明确),并请求指引。',
-            isError: true,
-          ));
+          results.add(
+            ToolResultPayload(
+              toolCallId: call.id,
+              toolName: call.name,
+              content:
+                  '同一工具与相同参数已连续重复调用 3 次,为避免死循环已中止本次任务。'
+                  '请停止重试;向用户说明卡住的原因(如缺少权限、环境未安装、参数要求不明确),并请求指引。',
+              isError: true,
+            ),
+          );
           messages.add(ChatMessage(role: ChatRole.tool, toolResults: results));
           yield AgentToolDenied(tool: call.name);
           yield AgentFailed(
             messages: messages,
-            message: '检测到工具反复以相同参数调用(疑似死循环),已自动中止。'
+            message:
+                '检测到工具反复以相同参数调用(疑似死循环),已自动中止。'
                 '常见原因:Linux 环境未安装、目标文件不存在、模型传参格式不符。可在对话中说明情况后重试。',
           );
           return;
@@ -305,12 +330,14 @@ class AgentLoop {
           asker: _ask,
         );
         if (!decision.allowed) {
-          results.add(ToolResultPayload(
-            toolCallId: call.id,
-            toolName: call.name,
-            content: '用户拒绝了本次「${call.name}」操作。请调整方案或询问用户。',
-            isError: true,
-          ));
+          results.add(
+            ToolResultPayload(
+              toolCallId: call.id,
+              toolName: call.name,
+              content: '用户拒绝了本次「${call.name}」操作。请调整方案或询问用户。',
+              isError: true,
+            ),
+          );
           yield AgentToolDenied(tool: call.name);
           continue;
         }
@@ -336,12 +363,14 @@ class AgentLoop {
             isError: result.isError,
           );
         }
-        results.add(ToolResultPayload(
-          toolCallId: call.id,
-          toolName: call.name,
-          content: result.output,
-          isError: result.isError,
-        ));
+        results.add(
+          ToolResultPayload(
+            toolCallId: call.id,
+            toolName: call.name,
+            content: result.output,
+            isError: result.isError,
+          ),
+        );
         hooks?.postToolEvent(call.name, summary, !result.isError);
         yield AgentToolFinished(
           tool: call.name,
@@ -359,7 +388,8 @@ class AgentLoop {
       if (turn >= maxTurns - 1 && results.isNotEmpty) {
         yield AgentFailed(
           messages: messages,
-          message: '本轮已连续执行 $turn 次工具调用,达到安全上限,已自动停止。'
+          message:
+              '本轮已连续执行 $turn 次工具调用,达到安全上限,已自动停止。'
               '请把任务拆小,或检查工具是否持续返回错误(如环境未安装)。',
         );
         return;
@@ -389,8 +419,9 @@ class AgentLoop {
     final args = call.parsedArgs();
     return switch (call.name) {
       'Bash' => args['command']?.toString() ?? call.argumentsJson,
-      'Read' || 'Write' || 'Edit' =>
-        args['file_path']?.toString() ?? call.argumentsJson,
+      'Read' ||
+      'Write' ||
+      'Edit' => args['file_path']?.toString() ?? call.argumentsJson,
       _ => _clip(call.argumentsJson, 120),
     };
   }

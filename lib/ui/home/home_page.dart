@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import '../../agent/permissions.dart';
 import '../../agent/tools/tool.dart' show TodoItem;
 import '../../design/tokens.dart';
 import '../../llm/protocol.dart';
+import '../../llm/provider_config.dart';
 import '../../features/chat/chat_controller.dart';
 import '../../features/chat/subagent_runs.dart';
 import 'subagents_page.dart';
@@ -120,8 +122,8 @@ class _HomePageState extends ConsumerState<HomePage> {
                               Clipboard.setData(ClipboardData(text: text));
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
-                                    content: Text(
-                                        '已撤回上一轮,原输入已复制到剪贴板')),
+                                  content: Text('已撤回上一轮,原输入已复制到剪贴板'),
+                                ),
                               );
                             } else {
                               ScaffoldMessenger.of(context).showSnackBar(
@@ -156,21 +158,25 @@ class _HomePageState extends ConsumerState<HomePage> {
         canPop: true,
         onPopInvokedWithResult: (didPop, result) {
           if (didPop && !approval.completer.isCompleted) {
-            approval.completer
-                .complete(const PermissionDecision(allowed: false));
+            approval.completer.complete(
+              const PermissionDecision(allowed: false),
+            );
           }
         },
         child: AlertDialog(
           backgroundColor: p.canvas,
           surfaceTintColor: Colors.transparent,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           title: Row(
             children: [
               Icon(Icons.shield_outlined, size: 20, color: OxyColors.warning),
               const SizedBox(width: 8),
-              Text('需要授权:${approval.tool}',
-                  style: TextStyle(fontSize: 16, color: p.textPrimary)),
+              Text(
+                '需要授权:${approval.tool}',
+                style: TextStyle(fontSize: 16, color: p.textPrimary),
+              ),
             ],
           ),
           content: Container(
@@ -193,8 +199,9 @@ class _HomePageState extends ConsumerState<HomePage> {
             TextButton(
               onPressed: () {
                 if (!approval.completer.isCompleted) {
-                  approval.completer
-                      .complete(const PermissionDecision(allowed: false));
+                  approval.completer.complete(
+                    const PermissionDecision(allowed: false),
+                  );
                 }
                 Navigator.of(dialogContext).pop();
               },
@@ -203,8 +210,9 @@ class _HomePageState extends ConsumerState<HomePage> {
             TextButton(
               onPressed: () {
                 if (!approval.completer.isCompleted) {
-                  approval.completer.complete(const PermissionDecision(
-                      allowed: true, remember: true));
+                  approval.completer.complete(
+                    const PermissionDecision(allowed: true, remember: true),
+                  );
                 }
                 Navigator.of(dialogContext).pop();
               },
@@ -214,8 +222,9 @@ class _HomePageState extends ConsumerState<HomePage> {
               style: FilledButton.styleFrom(backgroundColor: OxyColors.brand),
               onPressed: () {
                 if (!approval.completer.isCompleted) {
-                  approval.completer
-                      .complete(const PermissionDecision(allowed: true));
+                  approval.completer.complete(
+                    const PermissionDecision(allowed: true),
+                  );
                 }
                 Navigator.of(dialogContext).pop();
               },
@@ -226,8 +235,6 @@ class _HomePageState extends ConsumerState<HomePage> {
       ),
     );
   }
-
-
 
   void _showSessionsDrawer(BuildContext context) {
     final p = OxyPalette.of(context);
@@ -245,18 +252,19 @@ class _HomePageState extends ConsumerState<HomePage> {
                 padding: const EdgeInsets.all(16),
                 child: Row(
                   children: [
-                    Text('会话列表',
-                        style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: p.textPrimary)),
+                    Text(
+                      '会话列表',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: p.textPrimary,
+                      ),
+                    ),
                     const Spacer(),
                     TextButton.icon(
                       onPressed: () {
                         Navigator.pop(sheetContext);
-                        ref
-                            .read(chatControllerProvider.notifier)
-                            .newSession();
+                        ref.read(chatControllerProvider.notifier).newSession();
                       },
                       icon: const Icon(Icons.add, size: 18),
                       label: const Text('新对话'),
@@ -266,55 +274,69 @@ class _HomePageState extends ConsumerState<HomePage> {
               ),
               // 用 Consumer 让列表随 sessionsListProvider 响应式刷新。
               Expanded(
-                child: Consumer(builder: (context, sheetRef, _) {
-                  final sessions = sheetRef.watch(sessionsListProvider);
-                  if (sessions.isEmpty) {
-                    return Center(
-                      child: Text('暂无历史会话',
-                          style: TextStyle(
-                              fontSize: 13, color: p.textTertiary)),
-                    );
-                  }
-                  return ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    itemCount: sessions.length,
-                    itemBuilder: (context, i) {
-                      final s = sessions[i];
-                      return ListTile(
-                        dense: true,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                        leading: Icon(Icons.chat_bubble_outline,
-                            size: 18, color: p.textTertiary),
-                        title: Text(
-                          s.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 14, color: p.textPrimary),
+                child: Consumer(
+                  builder: (context, sheetRef, _) {
+                    final sessions = sheetRef.watch(sessionsListProvider);
+                    if (sessions.isEmpty) {
+                      return Center(
+                        child: Text(
+                          '暂无历史会话',
+                          style: TextStyle(fontSize: 13, color: p.textTertiary),
                         ),
-                        subtitle: Text(
-                          '${s.messageCount} 条消息 · ${_fmtTime(s.updatedAt)}',
-                          style: TextStyle(
-                              fontSize: 11, color: p.textTertiary),
-                        ),
-                        trailing: IconButton(
-                          icon: Icon(Icons.delete_outline,
-                              size: 18, color: p.textTertiary),
-                          onPressed: () => sheetRef
-                              .read(sessionsListProvider.notifier)
-                              .remove(s.id),
-                        ),
-                        onTap: () {
-                          Navigator.pop(sheetContext);
-                          ref
-                              .read(chatControllerProvider.notifier)
-                              .loadSession(s.id);
-                        },
                       );
-                    },
-                  );
-                }),
+                    }
+                    return ListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      itemCount: sessions.length,
+                      itemBuilder: (context, i) {
+                        final s = sessions[i];
+                        return ListTile(
+                          dense: true,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          leading: Icon(
+                            Icons.chat_bubble_outline,
+                            size: 18,
+                            color: p.textTertiary,
+                          ),
+                          title: Text(
+                            s.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${s.messageCount} 条消息 · ${_fmtTime(s.updatedAt)}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: p.textTertiary,
+                            ),
+                          ),
+                          trailing: IconButton(
+                            icon: Icon(
+                              Icons.delete_outline,
+                              size: 18,
+                              color: p.textTertiary,
+                            ),
+                            onPressed: () => sheetRef
+                                .read(sessionsListProvider.notifier)
+                                .remove(s.id),
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            ref
+                                .read(chatControllerProvider.notifier)
+                                .loadSession(s.id);
+                          },
+                        );
+                      },
+                    );
+                  },
+                ),
               ),
             ],
           ),
@@ -376,8 +398,11 @@ class _NoConfigView extends StatelessWidget {
             Text(
               '开始前请添加一个模型供应商\n内置 28+ 国内外模板,API Key 本地加密存储',
               textAlign: TextAlign.center,
-              style:
-                  TextStyle(fontSize: 13, height: 1.6, color: p.textSecondary),
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.6,
+                color: p.textSecondary,
+              ),
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
@@ -464,16 +489,20 @@ class _TodoCardState extends State<_TodoCard> {
                 children: [
                   Icon(Icons.checklist, size: 16, color: p.brand),
                   const SizedBox(width: 8),
-                  Text('任务清单 $done/${todos.length}',
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: p.textPrimary)),
+                  Text(
+                    '任务清单 $done/${todos.length}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary,
+                    ),
+                  ),
                   const Spacer(),
                   Icon(
-                      _expanded ? Icons.expand_less : Icons.expand_more,
-                      size: 16,
-                      color: p.textTertiary),
+                    _expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 16,
+                    color: p.textTertiary,
+                  ),
                 ],
               ),
             ),
@@ -488,8 +517,10 @@ class _TodoCardState extends State<_TodoCard> {
             const SizedBox(height: 4),
             for (final t in todos)
               Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 3,
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -497,8 +528,8 @@ class _TodoCardState extends State<_TodoCard> {
                       t.status == 'completed'
                           ? Icons.check_box
                           : (t.status == 'in_progress'
-                              ? Icons.indeterminate_check_box
-                              : Icons.check_box_outline_blank),
+                                ? Icons.indeterminate_check_box
+                                : Icons.check_box_outline_blank),
                       size: 15,
                       color: t.status == 'completed' ? p.success : p.brand,
                     ),
@@ -548,8 +579,9 @@ class _SubagentChipRow extends StatelessWidget {
         separatorBuilder: (_, _) => const SizedBox(width: 6),
         itemBuilder: (context, i) {
           final run = shown[i];
-          final color =
-              run.running ? Colors.blue : (run.ok ? Colors.green : Colors.red);
+          final color = run.running
+              ? Colors.blue
+              : (run.ok ? Colors.green : Colors.red);
           return GestureDetector(
             onTap: () => Navigator.push(
               context,
@@ -558,8 +590,7 @@ class _SubagentChipRow extends StatelessWidget {
               ),
             ),
             child: Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: p.surface2,
                 borderRadius: BorderRadius.circular(999),
@@ -572,23 +603,29 @@ class _SubagentChipRow extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.smart_toy_outlined,
-                      size: 12, color: OxyColors.brand),
+                  Icon(
+                    Icons.smart_toy_outlined,
+                    size: 12,
+                    color: OxyColors.brand,
+                  ),
                   const SizedBox(width: 5),
-                  Text(run.type,
-                      style:
-                          TextStyle(fontSize: 11, color: p.textPrimary)),
+                  Text(
+                    run.type,
+                    style: TextStyle(fontSize: 11, color: p.textPrimary),
+                  ),
                   const SizedBox(width: 6),
                   if (run.running)
                     const SizedBox(
                       width: 10,
                       height: 10,
-                      child:
-                          CircularProgressIndicator(strokeWidth: 1.6),
+                      child: CircularProgressIndicator(strokeWidth: 1.6),
                     )
                   else
-                    Icon(run.ok ? Icons.check_circle : Icons.error,
-                        size: 12, color: color),
+                    Icon(
+                      run.ok ? Icons.check_circle : Icons.error,
+                      size: 12,
+                      color: color,
+                    ),
                 ],
               ),
             ),
@@ -637,13 +674,20 @@ class _PlanFoldCardState extends State<_PlanFoldCard> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
                 children: [
-                  Icon(Icons.article_outlined, size: 16, color: OxyColors.brand),
+                  Icon(
+                    Icons.article_outlined,
+                    size: 16,
+                    color: OxyColors.brand,
+                  ),
                   const SizedBox(width: 8),
-                  Text('执行计划(点击${_expanded ? "收起" : "展开"})',
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: p.textPrimary)),
+                  Text(
+                    '执行计划(点击${_expanded ? "收起" : "展开"})',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary,
+                    ),
+                  ),
                   const Spacer(),
                   IconButton(
                     visualDensity: VisualDensity.compact,
@@ -672,7 +716,8 @@ class _PlanFoldCardState extends State<_PlanFoldCard> {
                 alignment: Alignment.centerRight,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                      backgroundColor: OxyColors.brand),
+                    backgroundColor: OxyColors.brand,
+                  ),
                   icon: const Icon(Icons.play_arrow, size: 15),
                   label: const Text('执行计划'),
                   onPressed: widget.onExecute,
@@ -729,18 +774,20 @@ class _MessageList extends StatelessWidget {
       itemBuilder: (context, i) {
         // 顶部:任务清单卡(有任务时显示,可折叠)。
         if (i == 0) {
-          return Consumer(builder: (context, ref, _) {
-            final refresh = ref.watch(todoRefreshProvider);
-            return FutureBuilder<List<TodoItem>>(
-              key: ValueKey('todo-$refresh'),
-              future: ref.read(chatControllerProvider.notifier).loadTodos(),
-              builder: (context, snap) {
-                final todos = snap.data ?? const <TodoItem>[];
-                if (todos.isEmpty) return const SizedBox.shrink();
-                return _TodoCard(todos: todos, p: p);
-              },
-            );
-          });
+          return Consumer(
+            builder: (context, ref, _) {
+              final refresh = ref.watch(todoRefreshProvider);
+              return FutureBuilder<List<TodoItem>>(
+                key: ValueKey('todo-$refresh'),
+                future: ref.read(chatControllerProvider.notifier).loadTodos(),
+                builder: (context, snap) {
+                  final todos = snap.data ?? const <TodoItem>[];
+                  if (todos.isEmpty) return const SizedBox.shrink();
+                  return _TodoCard(todos: todos, p: p);
+                },
+              );
+            },
+          );
         }
         final idx = i - 1;
         if (idx >= messages.length) {
@@ -764,12 +811,15 @@ class _MessageList extends StatelessWidget {
                     width: 14,
                     height: 14,
                     child: CircularProgressIndicator(
-                        strokeWidth: 2, color: p.brand),
+                      strokeWidth: 2,
+                      color: p.brand,
+                    ),
                   ),
                   const SizedBox(width: 8),
-                  Text('正在压缩上下文…',
-                      style:
-                          TextStyle(fontSize: 13, color: p.textTertiary)),
+                  Text(
+                    '正在压缩上下文…',
+                    style: TextStyle(fontSize: 13, color: p.textTertiary),
+                  ),
                 ],
               ),
             );
@@ -778,9 +828,10 @@ class _MessageList extends StatelessWidget {
             return Center(
               child: TextButton.icon(
                 icon: Icon(Icons.undo, size: 14, color: p.textTertiary),
-                label: Text('撤回上一轮',
-                    style:
-                        TextStyle(fontSize: 12, color: p.textTertiary)),
+                label: Text(
+                  '撤回上一轮',
+                  style: TextStyle(fontSize: 12, color: p.textTertiary),
+                ),
                 onPressed: onRecall,
               ),
             );
@@ -791,17 +842,20 @@ class _MessageList extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(error ?? '',
-                    style:
-                        TextStyle(fontSize: 12, color: p.danger)),
+                Text(
+                  error ?? '',
+                  style: TextStyle(fontSize: 12, color: p.danger),
+                ),
                 const SizedBox(height: 4),
                 TextButton.icon(
                   style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8)),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
                   icon: Icon(Icons.refresh, size: 14, color: p.brand),
-                  label: Text('重试',
-                      style: TextStyle(
-                          fontSize: 12, color: p.brand)),
+                  label: Text(
+                    '重试',
+                    style: TextStyle(fontSize: 12, color: p.brand),
+                  ),
                   onPressed: onRetry,
                 ),
               ],
@@ -864,7 +918,11 @@ class _MessageList extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: Icon(Icons.copy_all_outlined, size: 20, color: p.brand),
+                leading: Icon(
+                  Icons.copy_all_outlined,
+                  size: 20,
+                  color: p.brand,
+                ),
                 title: const Text('复制全文'),
                 onTap: () {
                   final messenger = ScaffoldMessenger.of(context);
@@ -877,8 +935,11 @@ class _MessageList extends StatelessWidget {
               ),
               if (canModify)
                 ListTile(
-                  leading:
-                      Icon(Icons.delete_outline, size: 20, color: p.danger),
+                  leading: Icon(
+                    Icons.delete_outline,
+                    size: 20,
+                    color: p.danger,
+                  ),
                   title: const Text('删除该条'),
                   onTap: () {
                     Navigator.pop(sheetContext);
@@ -963,8 +1024,7 @@ class _AssistantMessageState extends State<_AssistantMessage> {
             ),
           if (m.content.isNotEmpty)
             DefaultTextStyle.merge(
-              style:
-                  TextStyle(fontSize: 15, height: 1.5, color: p.textPrimary),
+              style: TextStyle(fontSize: 15, height: 1.5, color: p.textPrimary),
               child: GptMarkdown(
                 m.content,
                 useDollarSignsForLatex: true,
@@ -1026,11 +1086,16 @@ class _ThinkingPanel extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(Icons.psychology_outlined,
-                      size: 14, color: p.textTertiary),
+                  Icon(
+                    Icons.psychology_outlined,
+                    size: 14,
+                    color: p.textTertiary,
+                  ),
                   const SizedBox(width: 6),
-                  Text('已深度思考',
-                      style: TextStyle(fontSize: 12, color: p.textTertiary)),
+                  Text(
+                    '已深度思考',
+                    style: TextStyle(fontSize: 12, color: p.textTertiary),
+                  ),
                   const Spacer(),
                   Icon(
                     expanded
@@ -1087,7 +1152,9 @@ class _ToolRunRowState extends ConsumerState<_ToolRunRow> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 运行中(ok==null)始终展开,方便观察执行过程;完成后按设置决定。
-    _expanded ??= widget.ok == null ? true : ref.watch(toolDetailExpandProvider);
+    _expanded ??= widget.ok == null
+        ? true
+        : ref.watch(toolDetailExpandProvider);
   }
 
   @override
@@ -1103,8 +1170,9 @@ class _ToolRunRowState extends ConsumerState<_ToolRunRow> {
   Widget build(BuildContext context) {
     final p = widget.p;
     final running = widget.ok == null;
-    final color =
-        running ? p.textTertiary : (widget.ok! ? p.success : p.danger);
+    final color = running
+        ? p.textTertiary
+        : (widget.ok! ? p.success : p.danger);
     final hasDetail = widget.summary.length > 60;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 3),
@@ -1118,13 +1186,12 @@ class _ToolRunRowState extends ConsumerState<_ToolRunRow> {
             borderRadius: BorderRadius.circular(10),
             onTap: hasDetail
                 ? () => setState(() {
-                      _userToggled = true;
-                      _expanded = !(_expanded ?? false);
-                    })
+                    _userToggled = true;
+                    _expanded = !(_expanded ?? false);
+                  })
                 : null,
             child: Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
               child: Row(
                 children: [
                   running
@@ -1132,7 +1199,9 @@ class _ToolRunRowState extends ConsumerState<_ToolRunRow> {
                           width: 13,
                           height: 13,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2, color: p.brand),
+                            strokeWidth: 2,
+                            color: p.brand,
+                          ),
                         )
                       : Icon(
                           widget.ok!
@@ -1145,9 +1214,10 @@ class _ToolRunRowState extends ConsumerState<_ToolRunRow> {
                   Text(
                     widget.tool,
                     style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: p.textPrimary),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary,
+                    ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -1155,8 +1225,7 @@ class _ToolRunRowState extends ConsumerState<_ToolRunRow> {
                       widget.summary.split('\n').first,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 12, color: p.textSecondary),
+                      style: TextStyle(fontSize: 12, color: p.textSecondary),
                     ),
                   ),
                   if (hasDetail)
@@ -1237,7 +1306,9 @@ class _ToolResultsBlockState extends State<_ToolResultsBlock> {
                   }),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 7),
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
                     child: Row(
                       children: [
                         Icon(
@@ -1251,9 +1322,10 @@ class _ToolResultsBlockState extends State<_ToolResultsBlock> {
                         Text(
                           results[i].toolName,
                           style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: p.textPrimary),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: p.textPrimary,
+                          ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -1262,7 +1334,9 @@ class _ToolResultsBlockState extends State<_ToolResultsBlock> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                                fontSize: 12, color: p.textSecondary),
+                              fontSize: 12,
+                              color: p.textSecondary,
+                            ),
                           ),
                         ),
                         Icon(
@@ -1329,6 +1403,7 @@ class _ComposerState extends ConsumerState<_Composer> {
   Widget build(BuildContext context) {
     final p = OxyPalette.of(context);
     final chat = ref.watch(chatControllerProvider);
+    final config = ref.watch(activeConfigProvider);
     final streaming = chat.status == ChatStatus.streaming;
     final compacting = chat.status == ChatStatus.compacting;
     final thinkingLevel = ref.watch(thinkingLevelProvider);
@@ -1338,7 +1413,8 @@ class _ComposerState extends ConsumerState<_Composer> {
     final planText = ref.watch(planApprovalProvider);
     final subRuns = ref.watch(subagentRunsProvider);
     final busy = streaming || compacting;
-    final hasContent = _textCtrl.text.trim().isNotEmpty || _attachments.isNotEmpty;
+    final hasContent =
+        _textCtrl.text.trim().isNotEmpty || _attachments.isNotEmpty;
     final thinkingLabel = thinkingLevel == 0
         ? '深度思考'
         : '思考·${ThinkingLevelNotifier.labels[thinkingLevel]}';
@@ -1386,13 +1462,14 @@ class _ComposerState extends ConsumerState<_Composer> {
                     width: 12,
                     height: 12,
                     child: CircularProgressIndicator(
-                        strokeWidth: 2, color: OxyColors.warning),
+                      strokeWidth: 2,
+                      color: OxyColors.warning,
+                    ),
                   ),
                   const SizedBox(width: 8),
                   Text(
                     '网络中断,正在自动重连(${chat.reconnecting}/3)…',
-                    style:
-                        TextStyle(fontSize: 11, color: OxyColors.warning),
+                    style: TextStyle(fontSize: 11, color: OxyColors.warning),
                   ),
                 ],
               ),
@@ -1412,9 +1489,10 @@ class _ComposerState extends ConsumerState<_Composer> {
                 GestureDetector(
                   onTap: () =>
                       ref.read(chatControllerProvider.notifier).clearQueue(),
-                  child: Text('清空',
-                      style:
-                          TextStyle(fontSize: 11, color: p.textSecondary)),
+                  child: Text(
+                    '清空',
+                    style: TextStyle(fontSize: 11, color: p.textSecondary),
+                  ),
                 ),
               ],
             ),
@@ -1430,56 +1508,33 @@ class _ComposerState extends ConsumerState<_Composer> {
                 ref
                     .read(permissionModeProvider.notifier)
                     .set(PermissionMode.defaultMode);
-                ref.read(chatControllerProvider.notifier).send(
-                    '计划已获批准,请按计划开始执行;完成后汇报结果。');
+                ref
+                    .read(chatControllerProvider.notifier)
+                    .send('计划已获批准,请按计划开始执行;完成后汇报结果。');
               },
               onDismiss: () =>
                   ref.read(planApprovalProvider.notifier).set(null),
             ),
             const SizedBox(height: 8),
           ],
-          // 模式胶囊行(Wrap 防小屏溢出)。
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              _ModeCapsule(
-                icon: Icons.psychology_outlined,
-                label: thinkingLabel,
-                active: thinkingLevel > 0,
-                p: p,
-                onTap: () => _showThinkingSheet(),
-              ),
-              _ModeCapsule(
-                icon: Icons.article_outlined,
-                label: planMode ? '计划模式·开' : '计划模式',
-                active: planMode,
-                p: p,
-                onTap: () =>
-                    ref.read(permissionModeProvider.notifier).togglePlan(),
-              ),
-              _ModeCapsule(
-                icon: Icons.travel_explore,
-                label: '联网搜索',
-                active: webSearch,
-                p: p,
-                onTap: () =>
-                    ref.read(webSearchEnabledProvider.notifier).toggle(),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
           // 子智能体芯片行(输入框上方,点击进入只读详情界面)。
           if (subRuns.isNotEmpty) ...[
             _SubagentChipRow(runs: subRuns, p: p),
             const SizedBox(height: 8),
           ],
-          // 输入框 + 三按钮(左:上下文圆圈;中:上传;右:发送)。
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: TextField(
+          // 输入区:上方文本框,底部胶囊行 + 模型切换/上传/发送(语音)。
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 10, 10),
+            decoration: BoxDecoration(
+              color: p.surface1,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: p.divider),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
                   controller: _textCtrl,
                   minLines: 1,
                   maxLines: 6,
@@ -1487,46 +1542,98 @@ class _ComposerState extends ConsumerState<_Composer> {
                   onSubmitted: busy ? null : (_) => _send(),
                   onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(
-                    hintText: '给 OxygenCode 发消息…',
+                    hintText: '发消息或按住说话',
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.zero,
                   ),
+                  style: TextStyle(fontSize: 16, color: p.textPrimary),
                 ),
-              ),
-              const SizedBox(width: 6),
-              _ContextRingButton(
-                ratio: ratio,
-                usedTokens: usedTokens,
-                limitTokens: contextLimit,
-                p: p,
-                onTap: () => _showContextLimitSheet(),
-              ),
-              const SizedBox(width: 6),
-              _UploadButton(
-                p: p,
-                hasAttachments: _attachments.isNotEmpty,
-                onTap: () => _showUploadSheet(),
-              ),
-              const SizedBox(width: 6),
-              _SendButton(
-                streaming: busy,
-                hasQueuedText: busy && hasContent,
-                enabled: hasContent || busy,
-                p: p,
-                onTap: busy
-                    ? (hasContent
-                        // 忙碌且有输入 → 加入队列。
-                        ? () {
-                            ref
-                                .read(chatControllerProvider.notifier)
-                                .send(_textCtrl.text);
-                            _textCtrl.clear();
-                            setState(() {});
-                          }
-                        // 忙碌且无输入 → 中断当前执行。
-                        : () =>
-                            ref.read(chatControllerProvider.notifier).stop())
-                    : _send,
-              ),
-            ],
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _ModeCapsule(
+                            icon: Icons.psychology_outlined,
+                            label: thinkingLabel,
+                            active: thinkingLevel > 0,
+                            p: p,
+                            onTap: _showThinkingSheet,
+                          ),
+                          _ModeCapsule(
+                            icon: Icons.travel_explore,
+                            label: '智能搜索',
+                            active: webSearch,
+                            p: p,
+                            onTap: () => ref
+                                .read(webSearchEnabledProvider.notifier)
+                                .toggle(),
+                          ),
+                          if (planMode)
+                            _ModeCapsule(
+                              icon: Icons.article_outlined,
+                              label: '计划·开',
+                              active: true,
+                              p: p,
+                              onTap: () => ref
+                                  .read(permissionModeProvider.notifier)
+                                  .togglePlan(),
+                            ),
+                          _ContextRingButton(
+                            ratio: ratio,
+                            usedTokens: usedTokens,
+                            limitTokens: contextLimit,
+                            p: p,
+                            onTap: _showContextLimitSheet,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    _ModelChip(
+                      config: config,
+                      p: p,
+                      onTap: () => _showModelSheet(p),
+                    ),
+                    const SizedBox(width: 6),
+                    _RoundIconButton(
+                      icon: Icons.add,
+                      p: p,
+                      filled: _attachments.isNotEmpty,
+                      onTap: _showUploadSheet,
+                    ),
+                    const SizedBox(width: 6),
+                    if (hasContent || busy)
+                      _SendButton(
+                        streaming: busy,
+                        hasQueuedText: busy && hasContent,
+                        enabled: hasContent || busy,
+                        p: p,
+                        onTap: busy && !hasContent
+                            ? () => ref
+                                  .read(chatControllerProvider.notifier)
+                                  .stop()
+                            : _send,
+                      )
+                    else
+                      _RoundIconButton(
+                        icon: Icons.graphic_eq,
+                        p: p,
+                        onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('语音输入暂未开放')),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1534,19 +1641,42 @@ class _ComposerState extends ConsumerState<_Composer> {
   }
 
   Future<void> _send() async {
-    var text = _textCtrl.text.trim();
-    if (text.isEmpty && _attachments.isEmpty) return;
-    if (_attachments.isNotEmpty) {
-      final buf = StringBuffer(text.isEmpty ? '请处理以下附件:' : text);
-      buf.writeln();
-      buf.writeln();
-      buf.writeln('[附件已保存到工作区]');
-      for (final a in _attachments) {
-        buf.writeln('- ${a.path}${a.isImage ? "(图片)" : ""}');
+    final text = _textCtrl.text.trim();
+    final native = <ChatAttachment>[];
+    final workspacePaths = <String>[];
+    for (final a in _attachments) {
+      if (a.isWorkspace) {
+        // 只有显式附加的工作区目录才以路径文字告知模型。
+        workspacePaths.add(a.path);
+        continue;
       }
-      text = buf.toString();
+      native.add(
+        ChatAttachment(
+          path: a.path,
+          mime: a.mime,
+          isImage: a.isImage,
+          name: a.name,
+          bytes: a.bytes,
+        ),
+      );
     }
-    ref.read(chatControllerProvider.notifier).send(text);
+
+    var finalText = text;
+    if (workspacePaths.isNotEmpty) {
+      final buf = StringBuffer(finalText);
+      buf.writeln();
+      buf.writeln('[工作区目录]');
+      for (final path in workspacePaths) {
+        buf.writeln('- $path');
+      }
+      finalText = buf.toString();
+    }
+    if (finalText.trim().isEmpty && native.isEmpty) return;
+
+    // 图片/文件以原生多模态内容块直传,不向文本插入任何路径说明。
+    ref
+        .read(chatControllerProvider.notifier)
+        .send(finalText, attachments: native);
     _textCtrl.clear();
     setState(() => _attachments.clear());
   }
@@ -1562,17 +1692,22 @@ class _ComposerState extends ConsumerState<_Composer> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('添加附件(保存到工作区 uploads/)',
-                  style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: p.textPrimary)),
+              Text(
+                '添加附件(保存到工作区 uploads/)',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: p.textPrimary,
+                ),
+              ),
               const SizedBox(height: 12),
               ListTile(
                 leading: Icon(Icons.image_outlined, color: p.brand),
                 title: const Text('选择图片'),
-                subtitle: Text('保存到工作区,可让 AI 查看元信息或处理',
-                    style: TextStyle(fontSize: 11, color: p.textTertiary)),
+                subtitle: Text(
+                  '保存到工作区,可让 AI 查看元信息或处理',
+                  style: TextStyle(fontSize: 11, color: p.textTertiary),
+                ),
                 onTap: () {
                   Navigator.pop(sheetContext);
                   _pickAndAttach(images: true);
@@ -1581,8 +1716,10 @@ class _ComposerState extends ConsumerState<_Composer> {
               ListTile(
                 leading: Icon(Icons.upload_file_outlined, color: p.brand),
                 title: const Text('选择文件'),
-                subtitle: Text('任意类型,保存到工作区供 AI 读写',
-                    style: TextStyle(fontSize: 11, color: p.textTertiary)),
+                subtitle: Text(
+                  '任意类型,保存到工作区供 AI 读写',
+                  style: TextStyle(fontSize: 11, color: p.textTertiary),
+                ),
                 onTap: () {
                   Navigator.pop(sheetContext);
                   _pickAndAttach(images: false);
@@ -1599,40 +1736,62 @@ class _ComposerState extends ConsumerState<_Composer> {
                     children: [
                       Padding(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 4),
-                        child: Text('选择工作区(附加到对话)',
-                            style: TextStyle(
-                                fontSize: 12, color: p.textTertiary)),
+                          horizontal: 16,
+                          vertical: 4,
+                        ),
+                        child: Text(
+                          '选择工作区(附加到对话)',
+                          style: TextStyle(fontSize: 12, color: p.textTertiary),
+                        ),
                       ),
                       if (list.isEmpty)
                         Padding(
                           padding: const EdgeInsets.all(16),
-                          child: Text('暂无工作区,请到 设置 → 沙盒 新建',
-                              style: TextStyle(
-                                  fontSize: 12, color: p.textTertiary)),
+                          child: Text(
+                            '暂无工作区,请到 设置 → 沙盒 新建',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: p.textTertiary,
+                            ),
+                          ),
                         )
                       else
                         for (final w in list)
                           ListTile(
                             dense: true,
-                            leading: Icon(Icons.folder_outlined,
-                                size: 18, color: p.textSecondary),
-                            title: Text(w.name,
-                                style: TextStyle(
-                                    fontSize: 13, color: p.textPrimary)),
-                            subtitle: Text(w.path,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: 10, color: p.textTertiary)),
+                            leading: Icon(
+                              Icons.folder_outlined,
+                              size: 18,
+                              color: p.textSecondary,
+                            ),
+                            title: Text(
+                              w.name,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                            subtitle: Text(
+                              w.path,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: p.textTertiary,
+                              ),
+                            ),
                             onTap: () {
                               Navigator.pop(sheetContext);
                               setState(() {
-                                _attachments.add(_Attachment(
-                                  name: '工作区:${w.name}',
-                                  path: w.path,
-                                  isImage: false,
-                                ));
+                                _attachments.add(
+                                  _Attachment(
+                                    name: '工作区:${w.name}',
+                                    path: w.path,
+                                    mime: 'inode/directory',
+                                    isImage: false,
+                                    isWorkspace: true,
+                                  ),
+                                );
                               });
                             },
                           ),
@@ -1667,24 +1826,114 @@ class _ComposerState extends ConsumerState<_Composer> {
         final srcPath = f.path;
         if (srcPath == null) continue;
         final stamp = DateTime.now().millisecondsSinceEpoch;
-        final safeName = f.name.replaceAll(RegExp(r'[^\w.\-\u4e00-\u9fa5]'), '_');
+        final safeName = f.name.replaceAll(
+          RegExp(r'[^\w.\-\u4e00-\u9fa5]'),
+          '_',
+        );
         final dest = '${uploadDir.path}/${stamp}_$safeName';
         await File(srcPath).copy(dest);
         final ext = (f.extension ?? '').toLowerCase();
-        added.add(_Attachment(
-          name: f.name,
-          path: dest,
-          isImage: imageExts.contains(ext),
-        ));
+        final isImage = imageExts.contains(ext);
+        final mime = isImage
+            ? switch (ext) {
+                'jpg' || 'jpeg' => 'image/jpeg',
+                'png' => 'image/png',
+                'gif' => 'image/gif',
+                'webp' => 'image/webp',
+                'bmp' => 'image/bmp',
+                _ => 'image/png',
+              }
+            : ext == 'pdf'
+            ? 'application/pdf'
+            : 'application/octet-stream';
+        Uint8List? bytes;
+        if (isImage || ext == 'pdf') {
+          try {
+            bytes = await File(dest).readAsBytes();
+          } catch (_) {}
+        }
+        added.add(
+          _Attachment(
+            name: f.name,
+            path: dest,
+            mime: mime,
+            isImage: isImage,
+            bytes: bytes,
+          ),
+        );
       }
       if (!mounted) return;
       setState(() => _attachments.addAll(added));
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('选择文件失败:$e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('选择文件失败:$e')));
     }
+  }
+
+  /// 模型切换弹层:点击输入区右下角模型芯片打开。
+  void _showModelSheet(OxyPalette p) {
+    final configs = ref.read(providerConfigListProvider);
+    final activeId = ref.read(activeConfigIdProvider);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(
+                '切换模型',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: p.textPrimary,
+                ),
+              ),
+            ),
+            if (configs.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  '请先在设置中添加模型供应商',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: p.textTertiary),
+                ),
+              )
+            else
+              for (final c in configs)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    c.id == activeId
+                        ? Icons.check_circle
+                        : Icons.radio_button_unchecked,
+                    size: 18,
+                    color: c.id == activeId ? p.brand : p.textTertiary,
+                  ),
+                  title: Text(
+                    c.name,
+                    style: TextStyle(fontSize: 13, color: p.textPrimary),
+                  ),
+                  subtitle: Text(
+                    c.model,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: p.textTertiary),
+                  ),
+                  onTap: () async {
+                    await ref.read(activeConfigIdProvider.notifier).set(c.id);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
   }
 
   /// 思考强度选择弹层。
@@ -1700,11 +1949,14 @@ class _ComposerState extends ConsumerState<_Composer> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('思考强度',
-                  style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: p.textPrimary)),
+              Text(
+                '思考强度',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: p.textPrimary,
+                ),
+              ),
               const SizedBox(height: 4),
               Text(
                 '对支持思考的模型生效(如 Claude 扩展思考);其他厂商模型由模型自行决定。',
@@ -1755,11 +2007,14 @@ class _ComposerState extends ConsumerState<_Composer> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('上下文额度(自动压缩阈值)',
-                  style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: p.textPrimary)),
+              Text(
+                '上下文额度(自动压缩阈值)',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: p.textPrimary,
+                ),
+              ),
               const SizedBox(height: 4),
               Text(
                 '对话超过该 token 数时自动把历史压缩为摘要。额度越大单次可读内容越多,也更消耗模型额度。',
@@ -1769,9 +2024,11 @@ class _ComposerState extends ConsumerState<_Composer> {
               for (final option in ContextLimitNotifier.options)
                 ListTile(
                   dense: true,
-                  leading: Icon(Icons.memory,
-                      size: 18,
-                      color: option == current ? p.brand : p.textTertiary),
+                  leading: Icon(
+                    Icons.memory,
+                    size: 18,
+                    color: option == current ? p.brand : p.textTertiary,
+                  ),
                   title: Text(
                     '${ContextLimitNotifier.labelOf(option)} tokens',
                     style: TextStyle(fontSize: 14, color: p.textPrimary),
@@ -1818,8 +2075,8 @@ class _ModeCapsule extends StatelessWidget {
         decoration: BoxDecoration(
           color: active
               ? (p.canvas == OxyColors.lightCanvas
-                  ? OxyColors.brandSoftLight
-                  : OxyColors.brandSoftDark)
+                    ? OxyColors.brandSoftLight
+                    : OxyColors.brandSoftDark)
               : Colors.transparent,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: active ? p.brand : p.divider),
@@ -1848,11 +2105,21 @@ class _Attachment {
   _Attachment({
     required this.name,
     required this.path,
+    required this.mime,
     required this.isImage,
+    this.isWorkspace = false,
+    this.bytes,
   });
   final String name;
   final String path;
+  final String mime;
   final bool isImage;
+
+  /// 工作区目录附件:以路径文字告知模型(与上传文件/图片的原生传输区分)。
+  final bool isWorkspace;
+
+  /// 选择时读取的原始字节,随消息以原生多模态内容块发送(不写入文本)。
+  final Uint8List? bytes;
 }
 
 /// 附件 chip。
@@ -1923,7 +2190,9 @@ class _ContextRingButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ringColor = ratio > 0.9 ? p.danger : (ratio > 0.7 ? p.warning : p.brand);
+    final ringColor = ratio > 0.9
+        ? p.danger
+        : (ratio > 0.7 ? p.warning : p.brand);
     return InkWell(
       borderRadius: BorderRadius.circular(22),
       onTap: onTap,
@@ -1959,11 +2228,7 @@ class _ContextRingButton extends StatelessWidget {
 
 /// 环形进度画笔:背景全环 + 从 12 点方向顺时针的进度弧。
 class _RingPainter extends CustomPainter {
-  _RingPainter({
-    required this.ratio,
-    required this.color,
-    required this.track,
-  });
+  _RingPainter({required this.ratio, required this.color, required this.track});
 
   final double ratio;
   final Color color;
@@ -2002,39 +2267,87 @@ class _RingPainter extends CustomPainter {
       oldDelegate.track != track;
 }
 
-/// 上传按钮(中键)。
-class _UploadButton extends StatelessWidget {
-  const _UploadButton({
+/// 当前模型芯片(输入区右下角),点击切换供应商/模型。
+class _ModelChip extends StatelessWidget {
+  const _ModelChip({
+    required this.config,
     required this.p,
-    required this.hasAttachments,
     required this.onTap,
   });
 
+  final ProviderConfig? config;
   final OxyPalette p;
-  final bool hasAttachments;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final raw = config?.model ?? '选择模型';
+    final label = raw.length > 14 ? '${raw.substring(0, 14)}…' : raw;
     return InkWell(
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       child: Container(
-        width: 44,
-        height: 44,
+        constraints: const BoxConstraints(maxWidth: 132),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
-          color: hasAttachments ? OxyColors.brandSoftLight : p.surface1,
+          color: p.surface2,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: p.divider),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.auto_awesome, size: 13, color: p.brand),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10, color: p.textSecondary),
+              ),
+            ),
+            Icon(
+              Icons.keyboard_arrow_down,
+              size: 12,
+              color: p.textTertiary,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 描边圆形图标按钮(输入区 + / 语音)。
+class _RoundIconButton extends StatelessWidget {
+  const _RoundIconButton({
+    required this.icon,
+    required this.p,
+    required this.onTap,
+    this.filled = false,
+  });
+
+  final IconData icon;
+  final OxyPalette p;
+  final VoidCallback onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
           shape: BoxShape.circle,
-          border: Border.all(
-            color: hasAttachments ? p.brand : p.divider,
-          ),
+          color: filled ? p.surface2 : Colors.transparent,
+          border: filled ? null : Border.all(color: p.textPrimary, width: 1.5),
         ),
         alignment: Alignment.center,
-        child: Icon(
-          Icons.add_circle_outline,
-          size: 21,
-          color: hasAttachments ? p.brand : p.textSecondary,
-        ),
+        child: Icon(icon, size: 20, color: p.textPrimary),
       ),
     );
   }

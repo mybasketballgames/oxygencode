@@ -5,6 +5,8 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 /// 消息角色。tool 角色承载工具执行结果(toolResults)。
 enum ChatRole { user, assistant, system, tool }
@@ -65,6 +67,44 @@ class ToolResultPayload {
   final bool isError;
 }
 
+/// 用户原生附件(图片/文件),以多模态内容块直传模型。
+///
+/// 仅保存路径与元信息到会话文件;原始字节不落盘,请求时按需读取。
+class ChatAttachment {
+  const ChatAttachment({
+    required this.path,
+    required this.mime,
+    required this.isImage,
+    this.name,
+    this.bytes,
+  });
+
+  final String path;
+  final String mime;
+  final bool isImage;
+  final String? name;
+
+  /// 仅内存中的原始字节( selections 时携带),不参与持久化。
+  final Uint8List? bytes;
+
+  /// 请求时使用的字节:优先内存,否则从工作区文件读取。
+  Uint8List get data => bytes ?? File(path).readAsBytesSync();
+
+  Map<String, dynamic> toJson() => {
+    'path': path,
+    'mime': mime,
+    'isImage': isImage,
+    if (name != null) 'name': name,
+  };
+
+  factory ChatAttachment.fromJson(Map<String, dynamic> json) => ChatAttachment(
+    path: json['path'] as String? ?? '',
+    mime: json['mime'] as String? ?? 'application/octet-stream',
+    isImage: json['isImage'] as bool? ?? false,
+    name: json['name'] as String?,
+  );
+}
+
 /// 一条会话消息。
 class ChatMessage {
   ChatMessage({
@@ -73,6 +113,7 @@ class ChatMessage {
     this.thinking,
     this.toolCalls,
     this.toolResults,
+    this.attachments,
     this.createdAt,
   });
 
@@ -91,6 +132,9 @@ class ChatMessage {
   /// tool 角色消息携带的执行结果。
   List<ToolResultPayload>? toolResults;
 
+  /// 用户消息附带的原生多模态内容块(图片/文件)。
+  List<ChatAttachment>? attachments;
+
   final DateTime? createdAt;
 
   ChatMessage copyWith({
@@ -98,67 +142,76 @@ class ChatMessage {
     String? thinking,
     List<ToolCallRequest>? toolCalls,
     List<ToolResultPayload>? toolResults,
-  }) =>
-      ChatMessage(
-        role: role,
-        content: content ?? this.content,
-        thinking: thinking ?? this.thinking,
-        toolCalls: toolCalls ?? this.toolCalls,
-        toolResults: toolResults ?? this.toolResults,
-        createdAt: createdAt,
-      );
+    List<ChatAttachment>? attachments,
+  }) => ChatMessage(
+    role: role,
+    content: content ?? this.content,
+    thinking: thinking ?? this.thinking,
+    toolCalls: toolCalls ?? this.toolCalls,
+    toolResults: toolResults ?? this.toolResults,
+    attachments: attachments ?? this.attachments,
+    createdAt: createdAt,
+  );
 
   // ---------- 持久化 ----------
 
   Map<String, dynamic> toJson() => {
-        'role': role.name,
-        'content': content,
-        if (thinking != null && thinking!.isNotEmpty) 'thinking': thinking,
-        if (toolCalls != null)
-          'toolCalls': toolCalls!
-              .map((t) => {
-                    'id': t.id,
-                    'name': t.name,
-                    'args': t.argumentsJson,
-                  })
-              .toList(),
-        if (toolResults != null)
-          'toolResults': toolResults!
-              .map((r) => {
-                    'callId': r.toolCallId,
-                    'name': r.toolName,
-                    'content': r.content,
-                    'isError': r.isError,
-                  })
-              .toList(),
-        if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
-      };
+    'role': role.name,
+    'content': content,
+    if (thinking != null && thinking!.isNotEmpty) 'thinking': thinking,
+    if (toolCalls != null)
+      'toolCalls': toolCalls!
+          .map((t) => {'id': t.id, 'name': t.name, 'args': t.argumentsJson})
+          .toList(),
+    if (toolResults != null)
+      'toolResults': toolResults!
+          .map(
+            (r) => {
+              'callId': r.toolCallId,
+              'name': r.toolName,
+              'content': r.content,
+              'isError': r.isError,
+            },
+          )
+          .toList(),
+    if (attachments != null)
+      'attachments': attachments!.map((a) => a.toJson()).toList(),
+    if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+  };
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) => ChatMessage(
-        role: ChatRole.values.byName(json['role'] as String? ?? 'user'),
-        content: json['content'] as String? ?? '',
-        thinking: json['thinking'] as String?,
-        toolCalls: (json['toolCalls'] as List<dynamic>?)
-            ?.whereType<Map>()
-            .map((m) => ToolCallRequest(
-                  id: m['id'] as String? ?? '',
-                  name: m['name'] as String? ?? '',
-                  argumentsJson: m['args'] as String? ?? '',
-                ))
-            .toList(),
-        toolResults: (json['toolResults'] as List<dynamic>?)
-            ?.whereType<Map>()
-            .map((m) => ToolResultPayload(
-                  toolCallId: m['callId'] as String? ?? '',
-                  toolName: m['name'] as String? ?? '',
-                  content: m['content'] as String? ?? '',
-                  isError: m['isError'] as bool? ?? false,
-                ))
-            .toList(),
-        createdAt: json['createdAt'] != null
-            ? DateTime.tryParse(json['createdAt'] as String)
-            : null,
-      );
+    role: ChatRole.values.byName(json['role'] as String? ?? 'user'),
+    content: json['content'] as String? ?? '',
+    thinking: json['thinking'] as String?,
+    toolCalls: (json['toolCalls'] as List<dynamic>?)
+        ?.whereType<Map>()
+        .map(
+          (m) => ToolCallRequest(
+            id: m['id'] as String? ?? '',
+            name: m['name'] as String? ?? '',
+            argumentsJson: m['args'] as String? ?? '',
+          ),
+        )
+        .toList(),
+    toolResults: (json['toolResults'] as List<dynamic>?)
+        ?.whereType<Map>()
+        .map(
+          (m) => ToolResultPayload(
+            toolCallId: m['callId'] as String? ?? '',
+            toolName: m['name'] as String? ?? '',
+            content: m['content'] as String? ?? '',
+            isError: m['isError'] as bool? ?? false,
+          ),
+        )
+        .toList(),
+    attachments: (json['attachments'] as List<dynamic>?)
+        ?.whereType<Map>()
+        .map((m) => ChatAttachment.fromJson(Map<String, dynamic>.from(m)))
+        .toList(),
+    createdAt: json['createdAt'] != null
+        ? DateTime.tryParse(json['createdAt'] as String)
+        : null,
+  );
 }
 
 /// 一次补全请求。

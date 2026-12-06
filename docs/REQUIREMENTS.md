@@ -160,6 +160,7 @@
 - **终端页**:xterm.dart 全屏终端,支持多会话、复制粘贴、字体缩放。
 - **工具接入**:Read/Write/Edit/Bash/Glob/Grep 的执行域即 Ubuntu 环境;工作区目录映射为 `~/workspace`。
 - **运行时管理器(可选配置)**:Node.js LTS、Python 3 + pip、Rust(rustup + cargo)、Go、JDK 17 —— 按需下载安装,展示体积提示,进度可见,支持国内镜像源(清华 TUNA 等)与代理配置。
+- **下载源可自定义**:Linux 环境页可填写 proot / Ubuntu rootfs 直链(留空恢复默认内置镜像);自定义源优先尝试,失败自动回退。安装时校验 ELF / gzip magic 与 `/bin/bash` 完整性,并正确还原 usrmerge 符号链接(`/bin → usr/bin`)。支持重新安装以修复旧版损坏的 rootfs。
 - 生命周期:前台服务 + Wake-lock 保持运行;通知栏显示运行状态;低内存自动回收策略。
 
 ### FR-10 Rust 桥接层(flutter_rust_bridge v2)

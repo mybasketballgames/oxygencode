@@ -1,9 +1,9 @@
 {
-  "versionName": "1.2.2",
-  "versionCode": 5,
-  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.2.2/OxygenCode-v1.2.2-arm64.apk",
-  "sha256": "93cbc277aae6aa21f57b124a7f436d9bd6c8feb96f0c4659be869f10a18c16a0",
-  "notes": "系统状态栏、rootfs 安装修复、AI 自动拟标题、ViewImage 图片工具、工作区导出与自定义位置、计划卡内嵌、工具折叠设置、提示词包动态注入、子智能体只读界面、插件提示词同步、插件清单兼容 oxygen-plugin.json、关于页显示真实版本 1.2.2(5)。",
+  "versionName": "1.2.3",
+  "versionCode": 6,
+  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.2.3/OxygenCode-v1.2.3-arm64.apk",
+  "sha256": "f41bfcbb1e08c35bca64a4ad93a504c9b140fe2100e6d0835469c803249c91ab",
+  "notes": "修复 Ubuntu rootfs 缺少 /bin/bash(正确还原 usrmerge 符号链接),支持自定义下载源与重新安装;修复工作区导出在 Android content:// 目录失败;ViewImage 大图自动生成缩略图并返回可视内容;上传图片/文件改为原生多模态内容直传,不再插入路径文字;设置→工作区新增文件浏览器;输入区改为新布局,底行右侧可切换模型;新增 Delete 删除工具。",
   "minVersion": "1.0.0",
   "promptPack": "https://github.com/mybasketballgames/oxy-prompts"
 }

@@ -4,7 +4,8 @@
 /// - 免 root;应用私有目录内完成;
 /// - proot 使用 proot-me 官方静态构建(aarch64),经用户态 ptrace 映射根文件系统;
 /// - rootfs 使用 Ubuntu 官方 ubuntu-base(arm64,tar.gz,Dart 可直接解压);
-/// - 所有下载源可在设置中更换镜像(默认提供清华 TUNA 备选)。
+/// - 下载源可在设置页自定义(proot / rootfs 各一个 URL),自定义源优先,
+///   失败后自动回退到内置候选镜像。
 ///
 /// 说明:这是用户态路径翻译,不是 KVM 级虚拟机;`uname` 显示安卓内核属正常。
 library;
@@ -12,7 +13,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_pty/flutter_pty.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +21,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../agent/tools/tool.dart';
 import '../agent/workspace.dart';
+import 'rootfs_extractor.dart';
 
 /// 环境安装阶段。
 enum LinuxEnvPhase {
@@ -32,13 +33,13 @@ enum LinuxEnvPhase {
   failed;
 
   String get label => switch (this) {
-        notInstalled => '未安装',
-        downloadingProot => '下载 proot…',
-        downloadingRootfs => '下载 Ubuntu rootfs…',
-        extracting => '解压 rootfs…',
-        ready => '已就绪',
-        failed => '安装失败',
-      };
+    notInstalled => '未安装',
+    downloadingProot => '下载 proot…',
+    downloadingRootfs => '下载 Ubuntu rootfs…',
+    extracting => '解压 rootfs…',
+    ready => '已就绪',
+    failed => '安装失败',
+  };
 }
 
 /// 下载源配置(多候选自动探测,国内镜像优先)。
@@ -86,13 +87,12 @@ class LinuxEnvState {
     String? detail,
     String? error,
     bool clearError = false,
-  }) =>
-      LinuxEnvState(
-        phase: phase ?? this.phase,
-        progress: progress ?? this.progress,
-        detail: detail ?? this.detail,
-        error: clearError ? null : (error ?? this.error),
-      );
+  }) => LinuxEnvState(
+    phase: phase ?? this.phase,
+    progress: progress ?? this.progress,
+    detail: detail ?? this.detail,
+    error: clearError ? null : (error ?? this.error),
+  );
 }
 
 /// Linux 环境管理器(单例;状态经广播流同步到 Riverpod)。
@@ -154,10 +154,14 @@ class LinuxEnvManager {
       if (prefs.getBool(_prefKeyReady) ?? false) {
         final proot = File(await prootPath());
         final rootfs = Directory(await rootfsPath());
-        if (proot.existsSync() && rootfs.existsSync()) {
+        // 旧版解压不还原符号链接,会把 /bin 写成空文件导致 /bin/bash 缺失。
+        // 这里按真实可执行文件校验,避免"假就绪"。
+        if (proot.existsSync() &&
+            File('${rootfs.path}/bin/bash').existsSync()) {
           _set(const LinuxEnvState(phase: LinuxEnvPhase.ready));
         } else {
           await prefs.setBool(_prefKeyReady, false);
+          _set(const LinuxEnvState(phase: LinuxEnvPhase.notInstalled));
         }
       }
     } catch (_) {}
@@ -181,94 +185,141 @@ class LinuxEnvManager {
     }
   }
 
+  /// 保存用户自定义下载源;传入空字符串表示恢复该源的默认候选列表。
   Future<void> setSources({String? prootUrl, String? rootfsUrl}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (prootUrl != null) await prefs.setString(_prefKeyProotUrl, prootUrl);
+      if (prootUrl != null) {
+        await prefs.setString(_prefKeyProotUrl, prootUrl.trim());
+      }
       if (rootfsUrl != null) {
-        await prefs.setString(_prefKeyRootfsUrl, rootfsUrl);
+        await prefs.setString(_prefKeyRootfsUrl, rootfsUrl.trim());
       }
     } catch (_) {}
   }
 
-  /// 探测候选源:HEAD 请求,返回首个可用的 URL;全部失败返回 null。
-  Future<String?> _probe(List<String> candidates, String label) async {
-    _dio ??= Dio(BaseOptions(
-      sendTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 15),
-      validateStatus: (s) => s != null && s < 400,
-    ));
+  /// 清空已安装环境(供"重新安装"使用),保留用户自定义下载源。
+  Future<void> reset() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefKeyReady, false);
+    } catch (_) {}
+    final base = await baseDir();
+    for (final path in [
+      '$base/linux/rootfs',
+      '$base/linux/rootfs.tar.gz',
+      await prootPath(),
+    ]) {
+      try {
+        final entity = FileSystemEntity.typeSync(path, followLinks: false);
+        if (entity == FileSystemEntityType.notFound) continue;
+        if (entity == FileSystemEntityType.directory) {
+          await Directory(path).delete(recursive: true);
+        } else {
+          await File(path).delete();
+        }
+      } catch (_) {}
+    }
+    _set(const LinuxEnvState(phase: LinuxEnvPhase.notInstalled));
+  }
+
+  /// 按顺序尝试候选源并下载到 [target],返回成功的 URL;全部失败返回 null。
+  ///
+  /// [isValid] 用于剔除 404 页面等非预期内容(ELF / gzip magic)。
+  Future<String?> _downloadFirstOk(
+    List<String> candidates,
+    File target,
+    bool Function(List<int> head) isValid, {
+    required String label,
+  }) async {
     final tried = <String>[];
     for (final url in candidates) {
       try {
-        _set(_state.copyWith(detail: '探测$label镜像:$url'));
-        await _dio!.head(url);
+        _set(_state.copyWith(progress: 0, detail: '正在下载$label:\n$url'));
+        await _download(url, target);
+        // 只读前几个字节,避免把 HTTP 404 页面当成二进制包。
+        final head = await target.openRead(0, 4).first;
+        if (!isValid(head)) {
+          tried.add('$url (内容无效)');
+          continue;
+        }
         return url;
       } catch (_) {
-        tried.add(url);
+        tried.add('$url (连接失败)');
       }
     }
-    _set(_state.copyWith(
-        detail: '全部镜像探测失败:\n${tried.join('\n')}'));
+    _set(_state.copyWith(detail: '全部$label下载源失败:\n${tried.join('\n')}'));
     return null;
   }
 
-  /// 安装完整环境(自动选镜像 → 下载 proot + rootfs → 解压 → 写 DNS)。
+  /// 安装完整环境(下载 proot + rootfs → 解压 → 写 DNS)。
   Future<bool> install() async {
     try {
-      _set(const LinuxEnvState(
-          phase: LinuxEnvPhase.downloadingProot, detail: '正在选择下载镜像…'));
+      _set(
+        const LinuxEnvState(
+          phase: LinuxEnvPhase.downloadingProot,
+          detail: '正在选择下载镜像…',
+        ),
+      );
       final base = await baseDir();
       final binDir = Directory('$base/linux/bin');
       await binDir.create(recursive: true);
       final prootFile = File(await prootPath());
 
-      // 自动探测可用镜像(用户手动设置的源优先)。
-      final prootCandidates = [await prootUrl(), ...LinuxEnvSources.prootCandidates]
-          .where((u) => u.isNotEmpty)
-          .toList();
-      final prootPick = await _probe(prootCandidates, 'proot');
+      // 用户自定义源优先级最高,失败后自动回退到内置候选镜像。
+      final prootCandidates = <String>[
+        await prootUrl(),
+        ...LinuxEnvSources.prootCandidates,
+      ].map((u) => u.trim()).where((u) => u.isNotEmpty).toList();
+      final prootPick = await _downloadFirstOk(
+        prootCandidates,
+        prootFile,
+        (h) =>
+            h.length >= 4 &&
+            h[0] == 0x7f &&
+            h[1] == 0x45 &&
+            h[2] == 0x4c &&
+            h[3] == 0x46,
+        label: 'proot',
+      );
       if (prootPick == null) {
-        _set(LinuxEnvState(
+        _set(
+          LinuxEnvState(
             phase: LinuxEnvPhase.failed,
-            error: 'proot 下载源全部不可用,请检查网络后在设置中更换下载源重试'));
+            error: 'proot 下载源全部不可用。请检查网络,或在设置 → Linux 环境 → 下载源中更换。',
+          ),
+        );
         return false;
       }
-
-      _set(_state.copyWith(
-          phase: LinuxEnvPhase.downloadingProot,
-          progress: 0,
-          detail: '开始下载 proot'));
-      await _download(prootPick, prootFile);
       // 确保可执行(targetSdk 28 下允许 exec 应用私有目录)。
       await Process.run('/system/bin/chmod', ['700', prootFile.path]);
 
-      final rootfsCandidates = [
-        if ((await rootfsUrl()).isNotEmpty) await rootfsUrl(),
+      final rootfsCandidates = <String>[
+        await rootfsUrl(),
         ...LinuxEnvSources.rootfsCandidates,
-      ];
-      final rootfsPick = await _probe(rootfsCandidates, 'rootfs');
-      if (rootfsPick == null) {
-        _set(LinuxEnvState(
-            phase: LinuxEnvPhase.failed,
-            error: 'Ubuntu rootfs 下载源全部不可用,请检查网络或在设置中更换下载源重试'));
-        return false;
-      }
-
-      _set(_state.copyWith(
+      ].map((u) => u.trim()).where((u) => u.isNotEmpty).toList();
+      _set(
+        const LinuxEnvState(
           phase: LinuxEnvPhase.downloadingRootfs,
-          progress: 0,
-          detail: '开始下载 Ubuntu rootfs'));
+          detail: '正在选择 rootfs 下载源…',
+        ),
+      );
       final rootfsTar = File('$base/linux/rootfs.tar.gz');
       final rootfsDir = Directory(await rootfsPath());
 
-      // rootfs 镜像可能返回 404 页面或损坏包:逐个尝试,直到解压出 /bin/bash。
+      // 镜像可能返回 404 页面或损坏包:逐源下载校验 gzip magic 并解压验证 /bin/bash。
       var rootfsOk = false;
       for (final candidate in rootfsCandidates) {
         try {
+          _set(
+            _state.copyWith(
+              phase: LinuxEnvPhase.downloadingRootfs,
+              progress: 0,
+              detail: '正在下载 rootfs:\n$candidate',
+            ),
+          );
           await _download(candidate, rootfsTar);
-          // 下载内容必须是有效 gzip(magic 1f 8b),否则是 404 HTML 页面。
-          final head = await rootfsTar.openRead().first;
+          final head = await rootfsTar.openRead(0, 2).first;
           if (head.length < 2 || head[0] != 0x1f || head[1] != 0x8b) {
             _set(_state.copyWith(detail: '镜像返回了无效内容,换下一个源…'));
             continue;
@@ -277,10 +328,31 @@ class LinuxEnvManager {
             await rootfsDir.delete(recursive: true);
           }
           await rootfsDir.create(recursive: true);
-          await _extractTarGz(rootfsTar, rootfsDir);
+          var extracting = false;
+          await extractRootfsTarGz(
+            rootfsTar,
+            rootfsDir,
+            onProgress: (done, total) {
+              if (!extracting) {
+                extracting = true;
+                _set(
+                  _state.copyWith(
+                    phase: LinuxEnvPhase.extracting,
+                    progress: 0,
+                    detail: '正在解压 rootfs…',
+                  ),
+                );
+              }
+              if (total > 0) {
+                _set(_state.copyWith(progress: done * 100 ~/ total));
+              }
+            },
+          );
+          // ubuntu-base 的 /bin 是指向 usr/bin 的符号链接,解压器必须还原它。
           final bash = File('${rootfsDir.path}/bin/bash');
           if (bash.existsSync()) {
             rootfsOk = true;
+            _set(_state.copyWith(detail: '镜像验证通过:$candidate'));
             break;
           }
           _set(_state.copyWith(detail: '镜像包缺少 /bin/bash,换下一个源…'));
@@ -289,19 +361,37 @@ class LinuxEnvManager {
         }
       }
       if (!rootfsOk) {
-        _set(LinuxEnvState(
+        _set(
+          LinuxEnvState(
             phase: LinuxEnvPhase.failed,
-            error: '所有镜像均无法提供完整的 Ubuntu rootfs(缺少 /bin/bash)。'
-                '请在设置中更换下载源或稍后重试。'));
+            error:
+                '所有镜像均无法提供完整的 Ubuntu rootfs(缺少 /bin/bash)。'
+                '请在设置 → Linux 环境 → 下载源中自定义镜像后重试。',
+          ),
+        );
         return false;
       }
       if (rootfsTar.existsSync()) await rootfsTar.delete();
 
-      // 写 DNS(ubuntu-base 无 resolv.conf)。
+      // 写 DNS(ubuntu-base 的 /etc/resolv.conf 常为悬空符号链接,需先移除)。
       final etcDir = Directory('${rootfsDir.path}/etc');
       if (etcDir.existsSync()) {
-        File('${etcDir.path}/resolv.conf').writeAsStringSync(
-            'nameserver 8.8.8.8\nnameserver 114.114.114.114\n');
+        try {
+          final path = '${etcDir.path}/resolv.conf';
+          final type = FileSystemEntity.typeSync(path, followLinks: false);
+          if (type == FileSystemEntityType.link) {
+            Link(path).deleteSync();
+          } else if (type == FileSystemEntityType.file) {
+            File(path).deleteSync();
+          }
+          if (type != FileSystemEntityType.directory) {
+            File(path).writeAsStringSync(
+              'nameserver 8.8.8.8\nnameserver 114.114.114.114\n',
+            );
+          }
+        } catch (_) {
+          // DNS 写入失败不影响环境就绪,用户仍可在终端内自行配置。
+        }
       }
 
       final prefs = await SharedPreferences.getInstance();
@@ -315,10 +405,12 @@ class LinuxEnvManager {
   }
 
   Future<void> _download(String url, File target) async {
-    _dio ??= Dio(BaseOptions(
-      sendTimeout: const Duration(seconds: 30),
-      receiveTimeout: const Duration(minutes: 30),
-    ));
+    _dio ??= Dio(
+      BaseOptions(
+        sendTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(minutes: 30),
+      ),
+    );
     final resp = await _dio!.get<ResponseBody>(
       url,
       options: Options(responseType: ResponseType.stream),
@@ -331,38 +423,15 @@ class LinuxEnvManager {
       received += chunk.length;
       if (total > 0) {
         final pct = (received * 100 ~/ total).clamp(0, 100);
-        _set(_state.copyWith(
+        _set(
+          _state.copyWith(
             progress: pct,
-            detail:
-                '已下载 ${received ~/ 1048576} MB / ${total ~/ 1048576} MB'));
+            detail: '已下载 ${received ~/ 1048576} MB / ${total ~/ 1048576} MB',
+          ),
+        );
       }
     }
     await sink.close();
-  }
-
-  /// 解压 tar.gz(Dart archive 实现,保留可执行位)。
-  Future<void> _extractTarGz(File tarGz, Directory dest) async {
-    final bytes = await tarGz.readAsBytes();
-    final gzip = GZipDecoder().decodeBytes(bytes);
-    final tar = TarDecoder().decodeBytes(gzip);
-    var done = 0;
-    for (final file in tar.files) {
-      done++;
-      if (done % 500 == 0) {
-        _set(_state.copyWith(detail: '解压中…($done 个文件)'));
-      }
-      final outPath = '${dest.path}/${file.name}';
-      if (file.isFile) {
-        final out = File(outPath);
-        await out.create(recursive: true);
-        await out.writeAsBytes(file.content as List<int>);
-        if ((file.mode & 0x111) != 0) {
-          await Process.run('/system/bin/chmod', ['755', outPath]);
-        }
-      } else {
-        await Directory(outPath).create(recursive: true);
-      }
-    }
   }
 
   /// 宿主侧工作区路径(与 Workspace.instance().rootPath 一致)。
@@ -378,16 +447,23 @@ class LinuxEnvManager {
     // 完整性校验:旧版 404 rootfs 会缺 /bin/bash,proot 会报晦涩错误。
     if (!File('$rootfs/bin/bash').existsSync()) {
       throw StateError(
-          'Ubuntu rootfs 不完整(缺少 /bin/bash)。请到 设置 → Linux 环境 重新安装。');
+        'Ubuntu rootfs 不完整(缺少 /bin/bash)。请到 设置 → Linux 环境 重新安装。',
+      );
     }
     return [
       '-0',
-      '-r', rootfs,
-      '-b', '/dev',
-      '-b', '/proc',
-      '-b', '/sys',
-      '-b', '$ws:$guestWorkspace',
-      '-w', '/root',
+      '-r',
+      rootfs,
+      '-b',
+      '/dev',
+      '-b',
+      '/proc',
+      '-b',
+      '/sys',
+      '-b',
+      '$ws:$guestWorkspace',
+      '-w',
+      '/root',
       '/bin/bash',
       if (loginShell) '-l',
     ];
@@ -401,21 +477,22 @@ class LinuxEnvManager {
     final proot = await prootPath();
     final args = await prootArgs();
     final tmpDir = await _writableTmpDir();
-    return Process.start(proot, [...args, ...extraArgs],
-        environment: {
-          'HOME': '/root',
-          'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-          'TMPDIR': tmpDir,
-          'PROOT_TMP_DIR': tmpDir,
-          'PROOT_NO_SECCOMP': '1',
-          ...env,
-        });
+    return Process.start(
+      proot,
+      [...args, ...extraArgs],
+      environment: {
+        'HOME': '/root',
+        'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+        'TMPDIR': tmpDir,
+        'PROOT_TMP_DIR': tmpDir,
+        'PROOT_NO_SECCOMP': '1',
+        ...env,
+      },
+    );
   }
 
   /// 启动 PTY 会话(终端页复用)。
-  Future<Pty> startProotPty({
-    List<String> extraArgs = const [],
-  }) async {
+  Future<Pty> startProotPty({List<String> extraArgs = const []}) async {
     final proot = await prootPath();
     final args = await prootArgs(loginShell: true);
     final tmpDir = await _writableTmpDir();
@@ -461,8 +538,9 @@ class LinuxEnvNotifier extends Notifier<LinuxEnvState> {
   }
 }
 
-final linuxEnvProvider =
-    NotifierProvider<LinuxEnvNotifier, LinuxEnvState>(LinuxEnvNotifier.new);
+final linuxEnvProvider = NotifierProvider<LinuxEnvNotifier, LinuxEnvState>(
+  LinuxEnvNotifier.new,
+);
 
 /// 基于 proot Ubuntu 的 ShellRunner(Bash 工具后端)。
 class LinuxShell implements ShellRunner {
@@ -488,7 +566,8 @@ class LinuxShell implements ShellRunner {
     final rootfsDir = Directory(await manager.rootfsPath());
     if (!prootFile.existsSync() || !rootfsDir.existsSync()) {
       return const ShellResult(
-        output: 'Linux 环境文件不完整(proot 或 Ubuntu rootfs 缺失)。'
+        output:
+            'Linux 环境文件不完整(proot 或 Ubuntu rootfs 缺失)。'
             '请到「设置 → Linux 环境」重新安装后重试。',
         exitCode: -1,
         timedOut: false,

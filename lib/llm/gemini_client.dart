@@ -8,17 +8,15 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import 'multimodal.dart';
 import 'protocol.dart';
 import 'sse.dart';
 
 /// Gemini 流式客户端。
 class GeminiClient {
-  GeminiClient({
-    required this.baseUrl,
-    required this.apiKey,
-    Dio? dio,
-  })  : _dio = dio ?? Dio(),
-        apiBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
+  GeminiClient({required this.baseUrl, required this.apiKey, Dio? dio})
+    : _dio = dio ?? Dio(),
+      apiBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
 
   final String baseUrl;
   final String apiKey;
@@ -41,18 +39,14 @@ class GeminiClient {
               {
                 'functionResponse': {
                   'name': r.toolName,
-                  'response': {
-                    'result': r.content,
-                    'isError': r.isError,
-                  },
+                  'response': {'result': r.content, 'isError': r.isError},
                 },
               },
           ],
         });
         continue;
       }
-      if (m.role == ChatRole.assistant &&
-          (m.toolCalls?.isNotEmpty ?? false)) {
+      if (m.role == ChatRole.assistant && (m.toolCalls?.isNotEmpty ?? false)) {
         contents.add({
           'role': 'model',
           'parts': [
@@ -68,11 +62,19 @@ class GeminiClient {
         });
         continue;
       }
+      final parts = <Map<String, dynamic>>[
+        if (m.content.isNotEmpty) {'text': m.content},
+      ];
+      if (m.role == ChatRole.user) {
+        for (final a in encodeAttachments(m.attachments)) {
+          parts.add({
+            'inline_data': {'mime_type': a.mime, 'data': a.data},
+          });
+        }
+      }
       contents.add({
         'role': m.role == ChatRole.user ? 'user' : 'model',
-        'parts': [
-          {'text': m.content},
-        ],
+        'parts': parts,
       });
     }
     return contents;
@@ -87,6 +89,7 @@ class GeminiClient {
       return <String, dynamic>{};
     }
   }
+
   /// 发起流式请求,产出统一事件流。
   Stream<LlmEvent> stream(LlmRequest req) async* {
     final body = <String, dynamic>{
@@ -139,7 +142,10 @@ class GeminiClient {
     final parser = GeminiStreamParser();
     try {
       await for (final line
-          in resp.data!.stream.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter())) {
+          in resp.data!.stream
+              .cast<List<int>>()
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())) {
         final payload = sseDataPayload(line);
         if (payload == null) continue;
         final json = jsonDecode(payload);
@@ -181,11 +187,12 @@ class GeminiStreamParser {
               final id = 'gc_${_callSeq++}';
               final name = call['name'] as String? ?? '';
               final args = call['args'];
-              final argsJson =
-                  args is Map ? jsonEncode(args) : '{}';
+              final argsJson = args is Map ? jsonEncode(args) : '{}';
               events.add(ToolCallStart(index: _callSeq, id: id, name: name));
               if (argsJson != '{}') {
-                events.add(ToolCallArgsDelta(index: _callSeq, argsDelta: argsJson));
+                events.add(
+                  ToolCallArgsDelta(index: _callSeq, argsDelta: argsJson),
+                );
               }
               continue;
             }

@@ -9,6 +9,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import 'multimodal.dart';
 import 'protocol.dart';
 import 'sse.dart';
 
@@ -19,8 +20,8 @@ class AnthropicClient {
     required this.apiKey,
     this.version = '2023-06-01',
     Dio? dio,
-  })  : _dio = dio ?? Dio(),
-        endpoint = '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/v1/messages';
+  }) : _dio = dio ?? Dio(),
+       endpoint = '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/v1/messages';
 
   final String baseUrl;
   final String apiKey;
@@ -48,13 +49,11 @@ class AnthropicClient {
         });
         continue;
       }
-      if (m.role == ChatRole.assistant &&
-          (m.toolCalls?.isNotEmpty ?? false)) {
+      if (m.role == ChatRole.assistant && (m.toolCalls?.isNotEmpty ?? false)) {
         msgs.add({
           'role': 'assistant',
           'content': [
-            if (m.content.isNotEmpty)
-              {'type': 'text', 'text': m.content},
+            if (m.content.isNotEmpty) {'type': 'text', 'text': m.content},
             for (final tc in m.toolCalls!)
               {
                 'type': 'tool_use',
@@ -66,11 +65,35 @@ class AnthropicClient {
         });
         continue;
       }
+      final blocks = <Map<String, dynamic>>[
+        if (m.content.isNotEmpty) {'type': 'text', 'text': m.content},
+      ];
+      if (m.role == ChatRole.user) {
+        for (final a in encodeAttachments(m.attachments)) {
+          blocks.add(
+            a.mime.startsWith('image/')
+                ? {
+                    'type': 'image',
+                    'source': {
+                      'type': 'base64',
+                      'media_type': a.mime,
+                      'data': a.data,
+                    },
+                  }
+                : {
+                    'type': 'document',
+                    'source': {
+                      'type': 'base64',
+                      'media_type': a.mime,
+                      'data': a.data,
+                    },
+                  },
+          );
+        }
+      }
       msgs.add({
         'role': m.role == ChatRole.user ? 'user' : 'assistant',
-        'content': [
-          {'type': 'text', 'text': m.content},
-        ],
+        'content': blocks,
       });
     }
     return msgs;
@@ -85,18 +108,17 @@ class AnthropicClient {
       return <String, dynamic>{};
     }
   }
+
   /// 发起流式请求,产出统一事件流。
   Stream<LlmEvent> stream(LlmRequest req) async* {
     // 开启扩展思考时,思考 token 计入 max_tokens,且 temperature 必须省略。
     final thinking = req.thinkingBudget;
     final body = <String, dynamic>{
       'model': req.model,
-      'max_tokens':
-          thinking != null ? req.maxTokens + thinking : req.maxTokens,
+      'max_tokens': thinking != null ? req.maxTokens + thinking : req.maxTokens,
       'stream': true,
       'messages': _toApiMessages(req),
-      if (req.system != null && req.system!.isNotEmpty)
-        'system': req.system,
+      if (req.system != null && req.system!.isNotEmpty) 'system': req.system,
       if (thinking != null)
         'thinking': {'type': 'enabled', 'budget_tokens': thinking},
       if (thinking == null) 'temperature': req.temperature,
@@ -135,7 +157,10 @@ class AnthropicClient {
     final parser = AnthropicStreamParser();
     try {
       await for (final line
-          in resp.data!.stream.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter())) {
+          in resp.data!.stream
+              .cast<List<int>>()
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())) {
         final payload = sseDataPayload(line);
         if (payload == null) continue;
         final json = jsonDecode(payload);

@@ -15,8 +15,8 @@ import '../update/update_page.dart';
 import 'env_page.dart';
 import 'permission_settings_page.dart';
 import 'prompt_pack_page.dart';
-import 'sandbox_page.dart';
 import 'settings_controller.dart';
+import 'workspace_files_page.dart';
 
 /// 设置页:外观 / Linux 环境 / 终端 / 插件 / 模型供应商 / 数据 / 关于。
 class SettingsPage extends ConsumerWidget {
@@ -82,11 +82,11 @@ class SettingsPage extends ConsumerWidget {
           ),
           _NavTile(
             icon: Icons.folder_special_outlined,
-            title: '沙盒',
-            subtitle: '新建/切换工作区,隔离 AI 可见文件',
+            title: '工作区',
+            subtitle: '浏览全部文件夹与文件;新建/切换工作区',
             onTap: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const SandboxPage()),
+              MaterialPageRoute(builder: (_) => const WorkspaceFilesPage()),
             ),
           ),
           const SizedBox(height: 8),
@@ -108,11 +108,11 @@ class SettingsPage extends ConsumerWidget {
                   .read(chatControllerProvider.notifier)
                   .exportCurrent();
               if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(path == null
-                    ? '当前会话为空或导出失败'
-                    : '已导出到:$path'),
-              ));
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(path == null ? '当前会话为空或导出失败' : '已导出到:$path'),
+                ),
+              );
             },
           ),
           _NavTile(
@@ -251,14 +251,12 @@ Future<void> showProviderEditor(
             TextField(
               controller: keyCtrl,
               obscureText: true,
-              decoration:
-                  const InputDecoration(hintText: 'API Key(本地加密存储)'),
+              decoration: const InputDecoration(hintText: 'API Key(本地加密存储)'),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: modelCtrl,
-              decoration:
-                  const InputDecoration(hintText: '模型,如 deepseek-chat'),
+              decoration: const InputDecoration(hintText: '模型,如 deepseek-chat'),
             ),
           ],
         ),
@@ -314,9 +312,10 @@ class _ThemeModeCard extends StatelessWidget {
           color: selected ? Colors.white : p.textSecondary,
         ),
         onSelected: (_) {
-          ProviderScope.containerOf(context, listen: false)
-              .read(themeModeProvider.notifier)
-              .set(value);
+          ProviderScope.containerOf(
+            context,
+            listen: false,
+          ).read(themeModeProvider.notifier).set(value);
         },
       );
     }
@@ -335,8 +334,7 @@ class _ThemeModeCard extends StatelessWidget {
             children: [
               Icon(Icons.palette_outlined, size: 16, color: p.brand),
               const SizedBox(width: 8),
-              Text('主题',
-                  style: TextStyle(fontSize: 13, color: p.textPrimary)),
+              Text('主题', style: TextStyle(fontSize: 13, color: p.textPrimary)),
             ],
           ),
           const SizedBox(height: 8),
@@ -366,10 +364,7 @@ class _SectionTitle extends StatelessWidget {
     final p = OxyPalette.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 8),
-      child: Text(
-        text,
-        style: TextStyle(fontSize: 12, color: p.textTertiary),
-      ),
+      child: Text(text, style: TextStyle(fontSize: 12, color: p.textTertiary)),
     );
   }
 }
@@ -389,11 +384,14 @@ void _showPromptStyleSheet(BuildContext context, WidgetRef ref) {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('提示词风格',
-                  style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: p.textPrimary)),
+              Text(
+                '提示词风格',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: p.textPrimary,
+                ),
+              ),
               const SizedBox(height: 4),
               Text(
                 'Claude 风格为按公开分类框架自研的等价实现,非原版提示词原文。',
@@ -412,20 +410,27 @@ void _showPromptStyleSheet(BuildContext context, WidgetRef ref) {
                     for (final style in PromptStyle.values)
                       RadioListTile<PromptStyle>(
                         value: style,
-                        title: Text(style.label,
-                            style: TextStyle(
-                                fontSize: 14, color: p.textPrimary)),
-                        subtitle: Text(style.description,
-                            style: TextStyle(
-                                fontSize: 11, color: p.textSecondary)),
+                        title: Text(
+                          style.label,
+                          style: TextStyle(fontSize: 14, color: p.textPrimary),
+                        ),
+                        subtitle: Text(
+                          style.description,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: p.textSecondary,
+                          ),
+                        ),
                       ),
                   ],
                 ),
               ),
               const SizedBox(height: 8),
               ExpansionTile(
-                title: Text('查看当前风格的十类框架',
-                    style: TextStyle(fontSize: 13, color: p.textPrimary)),
+                title: Text(
+                  '查看当前风格的十类框架',
+                  style: TextStyle(fontSize: 13, color: p.textPrimary),
+                ),
                 children: [
                   Padding(
                     padding: const EdgeInsets.all(8),
@@ -434,7 +439,10 @@ void _showPromptStyleSheet(BuildContext context, WidgetRef ref) {
                           ? PromptSections.claudeLike()
                           : kBaseSystemPrompt,
                       style: TextStyle(
-                          fontSize: 11, height: 1.5, color: p.textSecondary),
+                        fontSize: 11,
+                        height: 1.5,
+                        color: p.textSecondary,
+                      ),
                     ),
                   ),
                 ],
@@ -473,15 +481,19 @@ class _NavTile extends StatelessWidget {
       child: ListTile(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         leading: Icon(icon, color: OxyColors.brand),
-        title: Text(title,
-            style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: p.textPrimary)),
-        subtitle: Text(subtitle,
-            style: TextStyle(fontSize: 11, color: p.textTertiary)),
-        trailing:
-            Icon(Icons.chevron_right, size: 18, color: p.textTertiary),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: p.textPrimary,
+          ),
+        ),
+        subtitle: Text(
+          subtitle,
+          style: TextStyle(fontSize: 11, color: p.textTertiary),
+        ),
+        trailing: Icon(Icons.chevron_right, size: 18, color: p.textTertiary),
         onTap: onTap,
       ),
     );
@@ -576,15 +588,19 @@ class _ConfigCardState extends ConsumerState<_ConfigCard> {
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: p.surface2,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
                             c.protocol.label,
-                            style:
-                                TextStyle(fontSize: 10, color: p.textSecondary),
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: p.textSecondary,
+                            ),
                           ),
                         ),
                       ],
@@ -595,8 +611,9 @@ class _ConfigCardState extends ConsumerState<_ConfigCard> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                          fontSize: 12,
-                          color: c.model.isEmpty ? p.danger : p.textSecondary),
+                        fontSize: 12,
+                        color: c.model.isEmpty ? p.danger : p.textSecondary,
+                      ),
                     ),
                     if (c.baseUrl.isNotEmpty) ...[
                       const SizedBox(height: 2),
@@ -713,9 +730,10 @@ class _TemplateSheet extends StatelessWidget {
                 child: Text(
                   '选择供应商模板',
                   style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: p.textPrimary),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: p.textPrimary,
+                  ),
                 ),
               ),
             ),
@@ -734,8 +752,12 @@ class _TemplateSheet extends StatelessWidget {
     );
   }
 
-  Widget _section(BuildContext context, OxyPalette p, String title,
-      List<ProviderTemplate> list) {
+  Widget _section(
+    BuildContext context,
+    OxyPalette p,
+    String title,
+    List<ProviderTemplate> list,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -746,22 +768,29 @@ class _TemplateSheet extends StatelessWidget {
             style: TextStyle(fontSize: 12, color: p.textTertiary),
           ),
         ),
-        ...list.map((t) => ListTile(
-              dense: true,
-              shape:
-                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              title: Text(t.name,
-                  style: TextStyle(fontSize: 14, color: p.textPrimary)),
-              subtitle: t.note.isEmpty
-                  ? null
-                  : Text(t.note,
-                      style: TextStyle(fontSize: 11, color: p.textTertiary)),
-              trailing: Text(
-                t.protocol.label,
-                style: TextStyle(fontSize: 10, color: p.textTertiary),
-              ),
-              onTap: () => Navigator.pop(context, t),
-            )),
+        ...list.map(
+          (t) => ListTile(
+            dense: true,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            title: Text(
+              t.name,
+              style: TextStyle(fontSize: 14, color: p.textPrimary),
+            ),
+            subtitle: t.note.isEmpty
+                ? null
+                : Text(
+                    t.note,
+                    style: TextStyle(fontSize: 11, color: p.textTertiary),
+                  ),
+            trailing: Text(
+              t.protocol.label,
+              style: TextStyle(fontSize: 10, color: p.textTertiary),
+            ),
+            onTap: () => Navigator.pop(context, t),
+          ),
+        ),
       ],
     );
   }

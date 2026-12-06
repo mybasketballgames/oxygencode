@@ -14,24 +14,25 @@ import 'tools/prompt_pack_tool.dart';
 /// 工具注册表。
 class ToolRegistry {
   ToolRegistry({List<Tool>? extraTools})
-      : _tools = [
-          // 与 Claude Code 工具面对齐的内置集合(自研实现)。
-          ReadTool(),
-          ViewImageTool(),
-          WriteTool(),
-          EditTool(),
-          GlobTool(),
-          GrepTool(),
-          BashTool(),
-          WebFetchTool(),
-          WebSearchTool(),
-          TaskCreateTool(),
-          TaskUpdateTool(),
-          TaskListTool(),
-          TaskGetTool(),
-          PromptPackTool(),
-          ...?extraTools,
-        ];
+    : _tools = [
+        // 与 Claude Code 工具面对齐的内置集合(自研实现)。
+        ReadTool(),
+        ViewImageTool(),
+        WriteTool(),
+        EditTool(),
+        DeleteTool(),
+        GlobTool(),
+        GrepTool(),
+        BashTool(),
+        WebFetchTool(),
+        WebSearchTool(),
+        TaskCreateTool(),
+        TaskUpdateTool(),
+        TaskListTool(),
+        TaskGetTool(),
+        PromptPackTool(),
+        ...?extraTools,
+      ];
 
   /// 从给定工具集合构建(子智能体的白名单注册表)。
   ToolRegistry.fromTools(List<Tool> tools) : _tools = [...tools];
@@ -72,7 +73,5 @@ class ToolRegistry {
 
   /// 转为下发模型用的规格列表。
   List<ToolSpec> specs({bool readOnlyOnly = false}) =>
-      (readOnlyOnly ? readOnlyTools() : _tools)
-          .map((t) => t.toSpec())
-          .toList();
+      (readOnlyOnly ? readOnlyTools() : _tools).map((t) => t.toSpec()).toList();
 }

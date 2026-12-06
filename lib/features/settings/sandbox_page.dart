@@ -91,7 +91,11 @@ class _SandboxPageState extends ConsumerState<SandboxPage> {
               Text(
                 '工作区是 AI 可访问的唯一目录。不同工作区之间文件互不可见,'
                 '可把不同项目放进不同沙盒。工具路径越界会被拒绝。',
-                style: TextStyle(fontSize: 12, height: 1.6, color: p.textTertiary),
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.6,
+                  color: p.textTertiary,
+                ),
               ),
               const SizedBox(height: 12),
               for (final w in list)
@@ -112,9 +116,10 @@ class _SandboxPageState extends ConsumerState<SandboxPage> {
                           : Icons.folder_outlined,
                       color: w.id == _currentId ? p.brand : p.textTertiary,
                     ),
-                    title: Text(w.name,
-                        style: TextStyle(
-                            fontSize: 14, color: p.textPrimary)),
+                    title: Text(
+                      w.name,
+                      style: TextStyle(fontSize: 14, color: p.textPrimary),
+                    ),
                     subtitle: Text(
                       w.path,
                       maxLines: 1,
@@ -127,14 +132,17 @@ class _SandboxPageState extends ConsumerState<SandboxPage> {
                         if (w.id == _currentId)
                           Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 2),
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
                             decoration: BoxDecoration(
                               color: p.surface2,
                               borderRadius: BorderRadius.circular(8),
                             ),
-                            child: Text('当前',
-                                style: TextStyle(
-                                    fontSize: 10, color: p.brand)),
+                            child: Text(
+                              '当前',
+                              style: TextStyle(fontSize: 10, color: p.brand),
+                            ),
                           )
                         else
                           TextButton(
@@ -147,8 +155,11 @@ class _SandboxPageState extends ConsumerState<SandboxPage> {
                         if (w.id != 'default' && w.id != _currentId)
                           IconButton(
                             visualDensity: VisualDensity.compact,
-                            icon: Icon(Icons.delete_outline,
-                                size: 16, color: p.danger),
+                            icon: Icon(
+                              Icons.delete_outline,
+                              size: 16,
+                              color: p.danger,
+                            ),
                             onPressed: () async {
                               await Workspace.delete(w.id);
                               _reload();
@@ -169,22 +180,58 @@ class _SandboxPageState extends ConsumerState<SandboxPage> {
 
   Future<void> _exportWorkspace() async {
     final messenger = ScaffoldMessenger.of(context);
+    ZipFileEncoder? encoder;
+    File? tempZip;
     try {
       final ws = await Workspace.instance();
       final source = Directory(ws.rootPath);
-      if (!source.existsSync()) return;
-      final encoder = ZipFileEncoder();
-      final outDir = await FilePicker.pickDirectory();
-      if (outDir == null) return;
-      final outPath =
-          '${outDir.path}/oxygencode-workspace-${DateTime.now().millisecondsSinceEpoch}.zip';
-      encoder.create(outPath);
-      await encoder.addDirectory(source, includeDirName: false);
-      await encoder.close();
-      messenger.showSnackBar(
-          SnackBar(content: Text('工作区已导出到:$outPath')));
+      if (!source.existsSync()) {
+        messenger.showSnackBar(const SnackBar(content: Text('工作区目录不存在')));
+        return;
+      }
+
+      // Android 的 pickDirectory() 返回 content:// Uri,dart:io 无法直接写入。
+      // 先在应用临时目录打包,再用 saveFile() 通过 SAF 写入用户选定位置。
+      final name =
+          'oxygencode-workspace-${DateTime.now().millisecondsSinceEpoch}.zip';
+      tempZip = File('${Directory.systemTemp.path}/$name');
+      encoder = ZipFileEncoder();
+      encoder.create(tempZip.path);
+      try {
+        await encoder.addDirectory(source, includeDirName: false);
+      } finally {
+        await encoder.close();
+      }
+
+      final bytes = await tempZip.readAsBytes();
+      if (bytes.isEmpty) {
+        messenger.showSnackBar(const SnackBar(content: Text('导出失败:生成的压缩包为空')));
+        return;
+      }
+      if (bytes.length > 100 * 1024 * 1024) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('工作区超过 100MB,请先清理大文件后重试')),
+        );
+        return;
+      }
+
+      final saved = await FilePicker.saveFile(
+        fileName: name,
+        bytes: bytes,
+        mimeType: 'application/zip',
+        dialogTitle: '保存工作区压缩包',
+      );
+      if (saved == null) return; // 用户取消
+      final where = saved.scheme == 'file'
+          ? saved.toFilePath()
+          : saved.toString();
+      messenger.showSnackBar(SnackBar(content: Text('工作区已导出:$where')));
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('导出失败:$e')));
+    } finally {
+      try {
+        await tempZip?.delete();
+      } catch (_) {}
     }
   }
 
@@ -214,35 +261,47 @@ class _SandboxPageState extends ConsumerState<SandboxPage> {
               const SizedBox(height: 10),
               OutlinedButton.icon(
                 icon: const Icon(Icons.folder_open, size: 16),
-                label: Text(_pickedLocation == null
-                    ? '选择位置(默认在应用内)'
-                    : '位置:${_pickedLocation!}'),
+                label: Text(
+                  _pickedLocation == null
+                      ? '选择位置(默认在应用内)'
+                      : '位置:${_pickedLocation!}',
+                ),
                 onPressed: () async {
                   final uri = await FilePicker.pickDirectory();
-                  if (uri != null) {
-                    setDialogState(() => _pickedLocation = uri.path);
+                  if (uri == null) return;
+                  if (uri.scheme != 'file') {
+                    scaffoldMessenger.showSnackBar(
+                      const SnackBar(content: Text('该目录不可直接写入,请使用应用内默认位置')),
+                    );
+                    return;
                   }
+                  setDialogState(() => _pickedLocation = uri.toFilePath());
                 },
               ),
               if (_pickedLocation != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: Text('将在该目录下创建工作区文件夹',
-                      style: TextStyle(fontSize: 11, color: p.textTertiary)),
+                  child: Text(
+                    '将在该目录下创建工作区文件夹',
+                    style: TextStyle(fontSize: 11, color: p.textTertiary),
+                  ),
                 ),
             ],
           ),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: OxyColors.brand),
             onPressed: () async {
               final name = _nameCtrl.text.trim();
               if (name.isEmpty) return;
               if (_pickedLocation != null) {
-                final path = '${_pickedLocation!}/${name.replaceAll(RegExp(r'[^\w\u4e00-\u9fa5\-]'), '_')}';
+                final path =
+                    '${_pickedLocation!}/${name.replaceAll(RegExp(r'[^\w\u4e00-\u9fa5\-]'), '_')}';
                 await Workspace.createAt(name, path);
               } else {
                 await Workspace.create(name);

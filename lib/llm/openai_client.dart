@@ -9,6 +9,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import 'multimodal.dart';
 import 'protocol.dart';
 import 'sse.dart';
 
@@ -18,8 +19,8 @@ class OpenAiCompatibleClient {
     required this.baseUrl,
     required this.apiKey,
     Dio? dio,
-  })  : _dio = dio ?? Dio(),
-        endpoint = '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/chat/completions';
+  }) : _dio = dio ?? Dio(),
+       endpoint = '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/chat/completions';
 
   final String baseUrl;
   final String apiKey;
@@ -71,7 +72,10 @@ class OpenAiCompatibleClient {
     final parser = OpenAiStreamParser();
     try {
       await for (final line
-          in resp.data!.stream.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter())) {
+          in resp.data!.stream
+              .cast<List<int>>()
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())) {
         final payload = sseDataPayload(line);
         if (payload == null) continue;
         if (payload == kOpenAiDoneSentinel) break;
@@ -109,8 +113,7 @@ class OpenAiCompatibleClient {
         }
         continue;
       }
-      if (m.role == ChatRole.assistant &&
-          (m.toolCalls?.isNotEmpty ?? false)) {
+      if (m.role == ChatRole.assistant && (m.toolCalls?.isNotEmpty ?? false)) {
         msgs.add({
           'role': 'assistant',
           if (m.content.isNotEmpty) 'content': m.content,
@@ -119,14 +122,26 @@ class OpenAiCompatibleClient {
               {
                 'id': tc.id,
                 'type': 'function',
-                'function': {
-                  'name': tc.name,
-                  'arguments': tc.argumentsJson,
-                },
+                'function': {'name': tc.name, 'arguments': tc.argumentsJson},
               },
           ],
         });
         continue;
+      }
+      if (m.role == ChatRole.user && (m.attachments?.isNotEmpty ?? false)) {
+        final parts = <Map<String, dynamic>>[
+          if (m.content.isNotEmpty) {'type': 'text', 'text': m.content},
+          for (final a in encodeAttachments(m.attachments))
+            if (a.mime.startsWith('image/'))
+              {
+                'type': 'image_url',
+                'image_url': {'url': 'data:${a.mime};base64,${a.data}'},
+              },
+        ];
+        if (parts.isNotEmpty) {
+          msgs.add({'role': 'user', 'content': parts});
+          continue;
+        }
       }
       msgs.add({'role': m.role.name, 'content': m.content});
     }
@@ -197,10 +212,8 @@ class OpenAiStreamParser {
 
         if (idx != null && _started.containsKey(idx)) {
           final storedId = _started[idx]!;
-          final incomingId =
-              (id != null && id.isNotEmpty) ? id : null;
-          final isDifferentCall =
-              incomingId != null && incomingId != storedId;
+          final incomingId = (id != null && id.isNotEmpty) ? id : null;
+          final isDifferentCall = incomingId != null && incomingId != storedId;
           if (!isDifferentCall) {
             // 续传帧(即使重发 id/name 也不重复 Start)。
             _lastStartedIndex = idx;
@@ -218,12 +231,12 @@ class OpenAiStreamParser {
           while (_started.containsKey(effective)) {
             effective = _autoIndex();
           }
-          final callId =
-              (id != null && id.isNotEmpty) ? id : 'tc${_autoSeq++}';
+          final callId = (id != null && id.isNotEmpty) ? id : 'tc${_autoSeq++}';
           _started[effective] = callId;
           _lastStartedIndex = effective;
-          events.add(ToolCallStart(
-              index: effective, id: callId, name: name ?? ''));
+          events.add(
+            ToolCallStart(index: effective, id: callId, name: name ?? ''),
+          );
           if (args != null && args.isNotEmpty) {
             // 同帧携带完整参数:Start 与 Args 一并产出(此前会丢参)。
             events.add(ToolCallArgsDelta(index: effective, argsDelta: args));
