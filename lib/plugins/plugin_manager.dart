@@ -1,6 +1,6 @@
 /// 插件系统:GitHub oxy-* 仓库发现、安装与扩展点应用。
 ///
-/// 仓库规范:根目录放置 `oxygencode-plugin.json`:
+/// 仓库规范:根目录放置 `oxygen-plugin.json`(兼容旧名 `oxygencode-plugin.json`):
 /// ```json
 /// {
 ///   "id": "oxy-example",
@@ -212,6 +212,22 @@ class PluginManager {
     return p.join(base, 'workspace', '.oxygencode', 'plugins');
   }
 
+  /// 插件清单文件名:优先新规范 `oxygen-plugin.json`,
+  /// 兼容旧的 `oxygencode-plugin.json`。
+  static const _manifestNames = [
+    'oxygen-plugin.json',
+    'oxygencode-plugin.json',
+  ];
+
+  /// 在目录中定位插件清单文件(两种命名都识别)。
+  File? _manifestFileIn(String dirPath) {
+    for (final n in _manifestNames) {
+      final f = File(p.join(dirPath, n));
+      if (f.existsSync()) return f;
+    }
+    return null;
+  }
+
   /// 加载已安装插件并应用扩展点(应用启动时调用一次)。
   Future<void> loadInstalled() async {
     if (_loaded) return;
@@ -221,8 +237,8 @@ class PluginManager {
       final dir = Directory(root);
       if (!dir.existsSync()) return;
       for (final sub in dir.listSync().whereType<Directory>()) {
-        final mf = File(p.join(sub.path, 'oxygencode-plugin.json'));
-        if (!mf.existsSync()) continue;
+        final mf = _manifestFileIn(sub.path);
+        if (mf == null) continue;
         try {
           final manifest = PluginManifest.parse(
             Map<String, dynamic>.from(jsonDecode(mf.readAsStringSync()) as Map),
@@ -359,16 +375,22 @@ class PluginManager {
     ];
   }
 
-  /// 获取远端仓库的插件清单(安装前预览)。
+  /// 获取远端仓库的插件清单(安装前预览;先后尝试两种清单命名)。
   Future<PluginManifest?> fetchManifest(String fullName, String branch) async {
     _dio ??= Dio();
-    final url =
-        'https://raw.githubusercontent.com/$fullName/$branch/oxygencode-plugin.json';
-    final resp = await _dio!.get<String>(url,
-        options: Options(headers: {'User-Agent': 'oxygencode/1.0'}));
-    return PluginManifest.parse(
-      Map<String, dynamic>.from(jsonDecode(resp.data ?? '{}') as Map),
-    );
+    for (final name in _manifestNames) {
+      final url =
+          'https://raw.githubusercontent.com/$fullName/$branch/$name';
+      try {
+        final resp = await _dio!.get<String>(url,
+            options: Options(headers: {'User-Agent': 'oxygencode/1.0'}));
+        final manifest = PluginManifest.parse(
+          Map<String, dynamic>.from(jsonDecode(resp.data ?? '{}') as Map),
+        );
+        if (manifest != null) return manifest;
+      } catch (_) {}
+    }
+    return null;
   }
 
   /// 安装:下载 zipball → 解压 → 写入 `plugins/<id>/`。
@@ -404,11 +426,12 @@ class PluginManager {
         await Directory(outPath).create(recursive: true);
       }
     }
-    // 校验清单存在。
-    final mf = File(p.join(target.path, 'oxygencode-plugin.json'));
-    if (!mf.existsSync()) {
+    // 校验清单存在(兼容 oxygen-plugin.json / oxygencode-plugin.json)。
+    final mf = _manifestFileIn(target.path);
+    if (mf == null) {
       await target.delete(recursive: true);
-      throw Exception('仓库缺少 oxygencode-plugin.json,不是有效的 oxygencode 插件');
+      throw Exception('仓库缺少 oxygen-plugin.json(或旧名 oxygencode-plugin.json),'
+          '不是有效的 OxygenCode 插件');
     }
     _loaded = false;
     await loadInstalled();
