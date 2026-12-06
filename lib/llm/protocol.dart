@@ -224,6 +224,7 @@ class LlmRequest {
     this.temperature = 0.7,
     this.thinkingBudget,
     this.tools = const [],
+    this.enableImageInput = true,
   });
 
   /// 对话历史(含最新的用户消息与工具结果)。
@@ -246,6 +247,9 @@ class LlmRequest {
 
   /// 可用工具规格(空表示纯对话)。
   final List<ToolSpec> tools;
+
+  /// 当前模型是否启用原生图片输入(由模型配置控制)。
+  final bool enableImageInput;
 }
 
 /// 统一流事件(所有协议均映射到该集合)。

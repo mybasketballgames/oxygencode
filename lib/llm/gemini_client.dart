@@ -66,7 +66,10 @@ class GeminiClient {
         if (m.content.isNotEmpty) {'text': m.content},
       ];
       if (m.role == ChatRole.user) {
-        for (final a in encodeAttachments(m.attachments)) {
+        for (final a in encodeAttachments(
+          m.attachments,
+          allowImages: req.enableImageInput,
+        )) {
           parts.add({
             'inline_data': {'mime_type': a.mime, 'data': a.data},
           });

@@ -94,6 +94,7 @@ class AgentLoop {
     this.maxTokens = 8192,
     this.thinkingBudget,
     this.hooks,
+    this.enableImageInput = true,
   });
 
   final StreamFn streamFn;
@@ -111,6 +112,9 @@ class AgentLoop {
 
   /// Hooks(PreToolUse/PostToolUse 规则)。
   final HookManager? hooks;
+
+  /// 当前模型是否允许图片输入。
+  final bool enableImageInput;
 
   /// 执行一轮完整任务。
   ///
@@ -140,6 +144,7 @@ class AgentLoop {
         maxTokens: maxTokens,
         thinkingBudget: thinkingBudget,
         tools: specs,
+        enableImageInput: enableImageInput,
       );
 
       final assistant = ChatMessage(role: ChatRole.assistant);

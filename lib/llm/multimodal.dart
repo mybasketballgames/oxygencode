@@ -38,9 +38,13 @@ EncodedAttachment? encodeAttachment(ChatAttachment attachment) {
   }
 }
 
-List<EncodedAttachment> encodeAttachments(List<ChatAttachment>? attachments) {
+List<EncodedAttachment> encodeAttachments(
+  List<ChatAttachment>? attachments, {
+  bool allowImages = true,
+}) {
   final out = <EncodedAttachment>[];
   for (final a in attachments ?? const <ChatAttachment>[]) {
+    if (a.isImage && !allowImages) continue;
     final encoded = encodeAttachment(a);
     if (encoded != null) out.add(encoded);
   }

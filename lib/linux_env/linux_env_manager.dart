@@ -450,6 +450,12 @@ class LinuxEnvManager {
         'Ubuntu rootfs 不完整(缺少 /bin/bash)。请到 设置 → Linux 环境 重新安装。',
       );
     }
+    // 动态链接器缺失会让 proot 的 execve 失败并以 255 退出。
+    if (!File('$rootfs/lib/ld-linux-aarch64.so.1').existsSync()) {
+      throw StateError(
+        'Ubuntu rootfs 不完整(缺少 aarch64 动态加载器)。请到 设置 → Linux 环境 重新安装。',
+      );
+    }
     return [
       '-0',
       '-r',
@@ -492,9 +498,14 @@ class LinuxEnvManager {
   }
 
   /// 启动 PTY 会话(终端页复用)。
-  Future<Pty> startProotPty({List<String> extraArgs = const []}) async {
+  Future<Pty> startProotPty({
+    List<String> extraArgs = const [],
+    bool loginShell = false,
+  }) async {
     final proot = await prootPath();
-    final args = await prootArgs(loginShell: true);
+    // 部分安卓内核下 `bash -l` 会让 proot 直接以 255 退出;
+    // PATH/HOME 已由 environment 显式给出,普通 bash 即可正常工作。
+    final args = await prootArgs(loginShell: loginShell);
     final tmpDir = await _writableTmpDir();
     return Pty.start(
       proot,

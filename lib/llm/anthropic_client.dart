@@ -69,7 +69,10 @@ class AnthropicClient {
         if (m.content.isNotEmpty) {'type': 'text', 'text': m.content},
       ];
       if (m.role == ChatRole.user) {
-        for (final a in encodeAttachments(m.attachments)) {
+        for (final a in encodeAttachments(
+          m.attachments,
+          allowImages: req.enableImageInput,
+        )) {
           blocks.add(
             a.mime.startsWith('image/')
                 ? {

@@ -553,101 +553,133 @@ class _ConfigCardState extends ConsumerState<_ConfigCard> {
           width: widget.isActive ? 1.5 : 1,
         ),
       ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => ref.read(activeConfigIdProvider.notifier).set(c.id),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              Icon(
-                widget.isActive
-                    ? Icons.check_circle
-                    : Icons.radio_button_unchecked,
-                color: widget.isActive ? OxyColors.brand : p.textTertiary,
-                size: 22,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+            onTap: () => ref.read(activeConfigIdProvider.notifier).set(c.id),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Icon(
+                    widget.isActive
+                        ? Icons.check_circle
+                        : Icons.radio_button_unchecked,
+                    color: widget.isActive ? OxyColors.brand : p.textTertiary,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Text(
-                            c.name,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                c.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.surface2,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                c.protocol.label,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          c.model.isEmpty ? '未设置模型' : c.model,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: c.model.isEmpty ? p.danger : p.textSecondary,
+                          ),
+                        ),
+                        if (c.baseUrl.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            c.baseUrl,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: p.textPrimary,
+                              fontSize: 11,
+                              color: p.textTertiary,
                             ),
                           ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: p.surface2,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            c.protocol.label,
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: p.textSecondary,
-                            ),
-                          ),
-                        ),
+                        ],
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      c.model.isEmpty ? '未设置模型' : c.model,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: c.model.isEmpty ? p.danger : p.textSecondary,
+                  ),
+                  const SizedBox(width: 8),
+                  if (_testing)
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  else
+                    PopupMenuButton<String>(
+                      icon: Icon(
+                        Icons.more_vert,
+                        size: 20,
+                        color: p.textTertiary,
                       ),
+                      color: p.surface3,
+                      itemBuilder: (context) => const [
+                        PopupMenuItem(value: 'test', child: Text('测试连接')),
+                        PopupMenuItem(value: 'edit', child: Text('编辑')),
+                        PopupMenuItem(value: 'delete', child: Text('删除')),
+                      ],
+                      onSelected: (action) => _onAction(action, context),
                     ),
-                    if (c.baseUrl.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        c.baseUrl,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: p.textTertiary),
-                      ),
-                    ],
-                  ],
-                ),
+                ],
               ),
-              const SizedBox(width: 8),
-              if (_testing)
-                const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              else
-                PopupMenuButton<String>(
-                  icon: Icon(Icons.more_vert, size: 20, color: p.textTertiary),
-                  color: p.surface3,
-                  itemBuilder: (context) => const [
-                    PopupMenuItem(value: 'test', child: Text('测试连接')),
-                    PopupMenuItem(value: 'edit', child: Text('编辑')),
-                    PopupMenuItem(value: 'delete', child: Text('删除')),
-                  ],
-                  onSelected: (action) => _onAction(action, context),
-                ),
-            ],
+            ),
           ),
-        ),
+          Divider(height: 1, color: p.divider),
+          SwitchListTile(
+            dense: true,
+            value: c.enableImageInput,
+            title: Text(
+              '图片输入',
+              style: TextStyle(fontSize: 12, color: p.textPrimary),
+            ),
+            subtitle: Text(
+              c.enableImageInput
+                  ? '该模型支持多模态,上传图片将作为原生内容发送'
+                  : '已关闭:该模型只接收文本,图片不会随消息发送',
+              style: TextStyle(fontSize: 10, color: p.textTertiary),
+            ),
+            onChanged: (value) async {
+              await ref
+                  .read(providerConfigListProvider.notifier)
+                  .update(c.copyWith(enableImageInput: value));
+            },
+          ),
+        ],
       ),
     );
   }

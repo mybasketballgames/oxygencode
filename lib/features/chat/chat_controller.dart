@@ -609,6 +609,7 @@ class ChatController extends Notifier<ChatState> {
           ? ThinkingLevelNotifier.budgets[thinkingLevel]
           : null,
       hooks: hooks,
+      enableImageInput: config.enableImageInput,
     )..asker = _askPermission;
 
     _sub?.cancel();

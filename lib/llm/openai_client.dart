@@ -131,7 +131,10 @@ class OpenAiCompatibleClient {
       if (m.role == ChatRole.user && (m.attachments?.isNotEmpty ?? false)) {
         final parts = <Map<String, dynamic>>[
           if (m.content.isNotEmpty) {'type': 'text', 'text': m.content},
-          for (final a in encodeAttachments(m.attachments))
+          for (final a in encodeAttachments(
+            m.attachments,
+            allowImages: req.enableImageInput,
+          ))
             if (a.mime.startsWith('image/'))
               {
                 'type': 'image_url',

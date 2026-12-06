@@ -1,9 +1,9 @@
 {
-  "versionName": "1.2.3",
-  "versionCode": 6,
-  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.2.3/OxygenCode-v1.2.3-arm64.apk",
-  "sha256": "f41bfcbb1e08c35bca64a4ad93a504c9b140fe2100e6d0835469c803249c91ab",
-  "notes": "修复 Ubuntu rootfs 缺少 /bin/bash(正确还原 usrmerge 符号链接),支持自定义下载源与重新安装;修复工作区导出在 Android content:// 目录失败;ViewImage 大图自动生成缩略图并返回可视内容;上传图片/文件改为原生多模态内容直传,不再插入路径文字;设置→工作区新增文件浏览器;输入区改为新布局,底行右侧可切换模型;新增 Delete 删除工具。",
+  "versionName": "1.2.4",
+  "versionCode": 7,
+  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.2.4/OxygenCode-v1.2.4-arm64.apk",
+  "sha256": "b0b43727e9121b67f7a3f0ef3e038d4066b493344175fc41063955ac50958bf4",
+  "notes": "新增模型级「图片输入」开关(设置 → 模型供应商卡片),可逐模型关闭原生图片发送;修复终端以 255 退出(默认不再使用 bash -l,增加 proot 错误输出诊断、普通/登录 Shell 重试与重装入口);新增 rootfs 动态加载器完整性校验。",
   "minVersion": "1.0.0",
   "promptPack": "https://github.com/mybasketballgames/oxy-prompts"
 }

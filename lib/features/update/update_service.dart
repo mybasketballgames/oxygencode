@@ -395,6 +395,8 @@ class UpdateNotifier extends Notifier<UpdateState> {
 final updateProvider =
     NotifierProvider<UpdateNotifier, UpdateState>(UpdateNotifier.new);
 
-/// 默认更新源:GitHub Releases 发布清单(稳定 latest 链接;可在设置中更换)。
+/// 默认更新源:GitHub Releases 最新版的版本清单(稳定 latest 链接;可在设置中更换)。
+/// 走 releases/latest/download 自动重定向到最新 Release 的 update.json,
+/// 域名含 github.com,自动启用 gh-proxy 等加速线路。
 const String kDefaultUpdateManifestUrl =
-    'https://github.com/mybasketballgames/oxygencode-release/releases/latest/download/updates.json';
+    'https://github.com/mybasketballgames/oxygencode/releases/latest/download/update.json';
