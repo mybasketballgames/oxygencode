@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../agent/prompt_presets.dart';
 import '../../app.dart';
@@ -154,17 +155,26 @@ class SettingsPage extends ConsumerWidget {
               MaterialPageRoute(builder: (_) => const PromptPackPage()),
             ),
           ),
-          _NavTile(
-            icon: Icons.info_outline,
-            title: '关于 OxygenCode',
-            subtitle: '版本 1.0.0 · 开源许可',
-            onTap: () => showAboutDialog(
-              context: context,
-              applicationName: 'OxygenCode',
-              applicationVersion: '1.0.0 (M7)',
-              applicationLegalese:
-                  '手机端 AI 编程智能体客户端。\nDeepSeek 风格 UI 仅作风格参考,无商标关联;\n内置开源组件的许可声明见「查看开源许可」。',
-            ),
+          FutureBuilder<PackageInfo>(
+            future: PackageInfo.fromPlatform(),
+            builder: (context, snap) {
+              final v = snap.data;
+              final label = v == null
+                  ? '1.2.2(5)'
+                  : '${v.version}(${v.buildNumber})';
+              return _NavTile(
+                icon: Icons.info_outline,
+                title: '关于 OxygenCode',
+                subtitle: '版本 $label · 开源许可',
+                onTap: () => showAboutDialog(
+                  context: context,
+                  applicationName: 'OxygenCode',
+                  applicationVersion: label,
+                  applicationLegalese:
+                      '手机端 AI 编程智能体客户端。\nDeepSeek 风格 UI 仅作风格参考,无商标关联;\n内置开源组件的许可声明见「查看开源许可」。',
+                ),
+              );
+            },
           ),
         ],
       ),

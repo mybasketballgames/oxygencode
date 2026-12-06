@@ -108,7 +108,7 @@ class McpClient {
     await _rpc('initialize', {
       'protocolVersion': '2024-11-05',
       'capabilities': {},
-      'clientInfo': {'name': 'oxygencode', 'version': '1.0.0'},
+      'clientInfo': {'name': 'oxygencode', 'version': '1.2.2'},
     });
     // initialized 通知(无响应)。
     try {
