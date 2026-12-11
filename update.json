@@ -1,7 +1,7 @@
 {
   "versionName": "1.2.9",
   "versionCode": 12,
-  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.2.4/OxygenCode-v1.2.4-arm64.apk",
+  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.2.9/OxygenCode-v1.2.9-arm64.apk",
   "sha256": "09cb1194e6f3026d3e6a418007e14b6c833a0332095ab246cf2f0bcfef2c0c3e",
   "notes": "proot 改为 JNI 库内置(libproot.so/libprootloader.so 放 jniLibs/arm64-v8a),系统安装时解压到 nativeLibraryDir 并设可执行位,彻底解决 proot 不可执行/255;预检对系统库跳过 chmod 检查。",
   "minVersion": "1.0.0",
