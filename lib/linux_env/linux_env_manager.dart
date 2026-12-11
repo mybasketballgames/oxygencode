@@ -792,7 +792,11 @@ class LinuxEnvManager {
       'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
       'TMPDIR': tmpDir,
       'PROOT_TMP_DIR': tmpDir,
+      // 诊断确认:guest bash 以 SIGSYS(31) 终止 = seccomp filter 拦截系统调用。
+      // PROOT_NO_SECCOMP 单独不够,必须再启用 KOMPAT 强制纯 ptrace 慢速兼容模式,
+      // 完全不安装 seccomp filter,规避 Android 内核 seccomp 与 proot 的冲突。
       'PROOT_NO_SECCOMP': '1',
+      'PROOT_FORCE_KOMPAT': '1',
     };
   }
 

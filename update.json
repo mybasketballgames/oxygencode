@@ -1,9 +1,9 @@
 {
-  "versionName": "1.3.2",
-  "versionCode": 15,
-  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.3.2/OxygenCode-v1.3.2-arm64.apk",
-  "sha256": "e8ff981733b58e78eaafaac0d9e2cb2f7342a169375b93ca7603cddebd97f39c",
-  "notes": "proot 诊断增强:预检失败时输出裸执行/最小参数/verbose 详细日志,一次定位 255 真正原因。",
+  "versionName": "1.3.3",
+  "versionCode": 16,
+  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.3.3/OxygenCode-v1.3.3-arm64.apk",
+  "sha256": "0acbe5a012cce7b280f098fcade335f0f1906e1a0cfc70867495e42b83aa4628",
+  "notes": "修复 proot 255:诊断确认 guest bash 被 SIGSYS(31) 终止(seccomp 拦截),新增 PROOT_FORCE_KOMPAT=1 强制纯 ptrace 兼容模式,不安装 seccomp filter。",
   "minVersion": "1.0.0",
   "promptPack": "https://github.com/mybasketballgames/oxy-prompts"
 }
