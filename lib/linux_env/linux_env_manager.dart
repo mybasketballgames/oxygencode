@@ -146,36 +146,57 @@ class LinuxEnvManager {
   String? _nativeLibDir;
   bool _nativeLibDirChecked = false;
 
+  /// 自愈时强制使用私有目录副本(绕开无执行位的 JNI 目录)。
+  bool _forcePrivateProot = false;
+
   /// Android 系统解压 jniLibs 的目录(如 /data/app/.../lib/arm64)。
   /// 此目录的 .so 由系统安装时设为可执行(0755),规避 app 私有目录 noexec。
+  /// 只有确认 libproot.so 真实存在才认定可用(否则 extractNativeLibs=false 时
+  /// 目录存在但文件缺失,会导致错误地回退)。
   Future<String?> _getNativeLibDir() async {
     if (_nativeLibDirChecked) return _nativeLibDir;
     _nativeLibDirChecked = true;
     try {
       final v = await _nativeChannel.invokeMethod<String>('getNativeLibraryDir');
-      if (v != null && v.isNotEmpty && Directory(v).existsSync()) {
+      if (v != null && v.isNotEmpty &&
+          File('$v/libproot.so').existsSync()) {
         _nativeLibDir = v;
       }
     } catch (_) {}
     return _nativeLibDir;
   }
 
+  /// 诊断信息:说明当前 proot 来源与权限,便于定位"不可执行"。
+  Future<String> prootDiagnostics() async {
+    final native = await _getNativeLibDir();
+    final p = await prootPath();
+    final f = File(p);
+    final exists = f.existsSync();
+    final mode = exists ? (f.statSync().mode & 7).toRadixString(8) : '-';
+    return '来源:${native != null ? 'JNI库' : '私有目录'} | '
+        '路径:$p | 存在:$exists | 权限位:$mode';
+  }
+
   /// proot 可执行文件路径:优先 JNI 库目录(系统保证可执行),否则 app 私有目录。
   Future<String> prootPath() async {
-    final native = await _getNativeLibDir();
-    if (native != null) {
-      final f = File('$native/libproot.so');
-      if (f.existsSync()) return f.path;
+    if (!_forcePrivateProot) {
+      final native = await _getNativeLibDir();
+      if (native != null) {
+        final f = File('$native/libproot.so');
+        if (f.existsSync()) return f.path;
+      }
     }
     return '${await baseDir()}/linux/bin/proot';
   }
 
   /// loader 可执行文件路径:优先 JNI 库目录,否则 app 私有目录。
   Future<String> loaderPath() async {
-    final native = await _getNativeLibDir();
-    if (native != null) {
-      final f = File('$native/libprootloader.so');
-      if (f.existsSync()) return f.path;
+    if (!_forcePrivateProot) {
+      final native = await _getNativeLibDir();
+      if (native != null) {
+        final f = File('$native/libprootloader.so');
+        if (f.existsSync()) return f.path;
+      }
     }
     return '${await baseDir()}/linux/bin/prootloader';
   }
@@ -192,9 +213,10 @@ class LinuxEnvManager {
   /// 从内置 assets 安装 proot 与 loader(离线兜底)。
   /// 主路径已改为 jniLibs 的 libproot.so;仅当 JNI 目录不可用时才解压到私有目录。
   /// 返回 true 表示安装成功。
-  Future<bool> installBundledProot() async {
+  Future<bool> installBundledProot({bool forcePrivate = false}) async {
     // JNI 库由系统安装时解压,天然可执行,无需也无法 chmod。
-    if (await _prootIsNative()) return true;
+    // 但自愈场景(forcePrivate)必须强制解压到私有目录,不能跳过。
+    if (!forcePrivate && await _prootIsNative()) return true;
     try {
       final base = await baseDir();
       final binDir = Directory('$base/linux/bin');
@@ -588,50 +610,76 @@ class LinuxEnvManager {
   }
 
   /// 预检:快速验证 proot + bash 能否正常启动(终端页启动前调用)。
-  Future<String?> preflightCheck() async {
-    try {
-      final proot = await prootPath();
-      final prootFile = File(proot);
-      if (!prootFile.existsSync()) return 'proot 二进制不存在:${prootFile.path}';
-      // JNI 库目录的 .so 由系统设为可执行(0755),无需也无需检查权限位;
-      // 仅 app 私有目录的兜底副本需要确认可执行位。
-      if (!await _prootIsNative()) {
-        final mode = prootFile.statSync().mode;
-        if ((mode & 7) == 0) {
-          await _chmod(proot); // 尝试修复一次
-          final retryMode = File(proot).statSync().mode;
-          if ((retryMode & 7) == 0) {
-            return 'proot 不可执行(已尝试修复):${prootFile.path}';
-          }
+  /// 真正执行一次 proot 探测,返回 null 表示成功,否则返回错误详情。
+  Future<String?> _tryProotOnce() async {
+    final proot = await prootPath();
+    final prootFile = File(proot);
+    if (!prootFile.existsSync()) return 'proot 二进制不存在:$proot';
+    // JNI 库目录的系统 .so 由安装器设可执行位;私有目录副本需自行确认。
+    if (!await _prootIsNative()) {
+      final mode = prootFile.statSync().mode;
+      if ((mode & 7) == 0) {
+        await _chmod(proot);
+        if ((File(proot).statSync().mode & 7) == 0) {
+          return 'proot 不可执行(权限位仍为0):$proot';
         }
       }
-      final args = await prootArgs();
-      final tmpDir = await _writableTmpDir();
-      final proc = await Process.start(
-        proot,
-        [...args, '-c', 'echo PROOT_OK'],
-        environment: await _prootEnv(tmpDir),
-      );
-      // 同时捕获 stdout + stderr,定位 255 真正原因。
-      final stdoutBytes = await proc.stdout.toList().timeout(
-        const Duration(seconds: 10),
-      );
-      final stderrBytes = await proc.stderr.toList().timeout(
-        const Duration(seconds: 5),
-      );
-      final out = String.fromCharCodes(stdoutBytes.expand((b) => b));
-      final err = String.fromCharCodes(stderrBytes.expand((b) => b));
-      final code = await proc.exitCode.timeout(const Duration(seconds: 5));
-      if (code == 0 && out.contains('PROOT_OK')) return null;
-      final detail = [
-        if (out.isNotEmpty) 'stdout: $out',
-        if (err.isNotEmpty) 'stderr: $err',
-        'exit: $code',
-      ].join('\n');
-      return 'proot 预检失败:\n$detail';
-    } catch (e) {
-      return 'proot 预检异常:$e';
     }
+    final args = await prootArgs();
+    final tmpDir = await _writableTmpDir();
+    final proc = await Process.start(
+      proot,
+      [...args, '-c', 'echo PROOT_OK'],
+      environment: await _prootEnv(tmpDir),
+    );
+    final stdoutBytes = await proc.stdout.toList().timeout(
+      const Duration(seconds: 10),
+    );
+    final stderrBytes = await proc.stderr.toList().timeout(
+      const Duration(seconds: 5),
+    );
+    final out = String.fromCharCodes(stdoutBytes.expand((b) => b));
+    final err = String.fromCharCodes(stderrBytes.expand((b) => b));
+    final code = await proc.exitCode.timeout(const Duration(seconds: 5));
+    if (code == 0 && out.contains('PROOT_OK')) return null;
+    return [
+      if (out.isNotEmpty) 'stdout: $out',
+      if (err.isNotEmpty) 'stderr: $err',
+      'exit: $code',
+    ].join('\n');
+  }
+
+  Future<String?> preflightCheck() async {
+    // 第一次探测。
+    String? failure;
+    try {
+      failure = await _tryProotOnce();
+      if (failure == null) return null;
+    } catch (e) {
+      failure = '执行异常:$e';
+    }
+
+    // 自愈:若疑似权限/文件问题,强制从 assets 重装到私有目录并 chmod,再试一次。
+    _set(_state.copyWith(detail: 'proot 预检失败,正在自动修复…'));
+    final repaired = await installBundledProot(forcePrivate: true)
+        .catchError((_) => false);
+    if (repaired) {
+      // 强制使用私有目录副本(绕开可能无执行位的 JNI 目录)。
+      _forcePrivateProot = true;
+      try {
+        final retry = await _tryProotOnce();
+        if (retry == null) {
+          _forcePrivateProot = false;
+          return null;
+        }
+        failure = '修复后仍失败:\n$retry';
+      } catch (e) {
+        failure = '修复后执行异常:$e';
+      }
+      _forcePrivateProot = false;
+    }
+    final diag = await prootDiagnostics();
+    return 'proot 预检失败:\n$failure\n[$diag]';
   }
 
   /// proot 公共环境变量:内置 loader 路径 + seccomp 兼容 + 可写 TMP。
