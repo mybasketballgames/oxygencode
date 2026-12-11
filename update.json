@@ -1,9 +1,9 @@
 {
-  "versionName": "1.3.0",
-  "versionCode": 13,
-  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.3.0/OxygenCode-v1.3.0-arm64.apk",
-  "sha256": "2cc80f7ab8ef22adb5fbf193f91b830bc4dfd727429697d8d3c70c4bcf99bdba",
-  "notes": "修复 proot 不可执行:显式启用 extractNativeLibs 让系统解压 JNI 库并设可执行位;预检失败自动从 assets 重装并 chmod 自愈一次,附完整诊断信息。",
+  "versionName": "1.3.1",
+  "versionCode": 14,
+  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.3.1/OxygenCode-v1.3.1-arm64.apk",
+  "sha256": "08371b062f09d4d276a0c1624737fada3fa98e6af12c41b8d6f960e6381094ab",
+  "notes": "修复 proot 255:移除不匹配的 PROOT_LOADER 注入(static proot 自包含,Termux 旧 loader 会导致 execve 失败);预检增加裸执行测试与完整失败诊断。",
   "minVersion": "1.0.0",
   "promptPack": "https://github.com/mybasketballgames/oxy-prompts"
 }

@@ -649,22 +649,54 @@ class LinuxEnvManager {
     ].join('\n');
   }
 
+  /// 裸执行测试:直接运行 `proot --version`,不加载 rootfs、不注入 loader。
+  /// 用于区分"二进制本身不可执行"与"rootfs/映射参数有问题"。
+  Future<String> bareProotTest() async {
+    try {
+      final proot = await prootPath();
+      final tmpDir = await _writableTmpDir();
+      final proc = await Process.start(
+        proot,
+        ['--version'],
+        environment: {
+          'TMPDIR': tmpDir,
+          'PROOT_TMP_DIR': tmpDir,
+          'PROOT_NO_SECCOMP': '1',
+        },
+      );
+      final out = String.fromCharCodes(
+        (await proc.stdout.toList()).expand((b) => b),
+      );
+      final err = String.fromCharCodes(
+        (await proc.stderr.toList()).expand((b) => b),
+      );
+      final code = await proc.exitCode.timeout(const Duration(seconds: 5));
+      if (code == 0) return '裸执行成功:${out.trim().isEmpty ? '(无输出)' : out.trim()}';
+      return '裸执行失败(exit $code):${err.trim().isEmpty ? out.trim() : err.trim()}';
+    } catch (e) {
+      return '裸执行异常:$e';
+    }
+  }
+
   Future<String?> preflightCheck() async {
     // 第一次探测。
-    String? failure;
+    String? firstFailure;
     try {
-      failure = await _tryProotOnce();
-      if (failure == null) return null;
+      firstFailure = await _tryProotOnce();
+      if (firstFailure == null) return null;
     } catch (e) {
-      failure = '执行异常:$e';
+      firstFailure = '执行异常:$e';
     }
 
-    // 自愈:若疑似权限/文件问题,强制从 assets 重装到私有目录并 chmod,再试一次。
+    // 裸执行测试:区分二进制问题与 rootfs 问题。
+    final bare = await bareProotTest();
+
+    // 自愈:强制从 assets 重装到私有目录并 chmod,再试一次。
     _set(_state.copyWith(detail: 'proot 预检失败,正在自动修复…'));
+    String? repairResult;
     final repaired = await installBundledProot(forcePrivate: true)
         .catchError((_) => false);
     if (repaired) {
-      // 强制使用私有目录副本(绕开可能无执行位的 JNI 目录)。
       _forcePrivateProot = true;
       try {
         final retry = await _tryProotOnce();
@@ -672,27 +704,34 @@ class LinuxEnvManager {
           _forcePrivateProot = false;
           return null;
         }
-        failure = '修复后仍失败:\n$retry';
+        repairResult = '私有目录重试失败:\n$retry';
       } catch (e) {
-        failure = '修复后执行异常:$e';
+        repairResult = '私有目录重试异常:$e';
       }
       _forcePrivateProot = false;
+    } else {
+      repairResult = '自愈重装失败';
     }
     final diag = await prootDiagnostics();
-    return 'proot 预检失败:\n$failure\n[$diag]';
+    return [
+      '首次失败:$firstFailure',
+      bare,
+      repairResult,
+      '[$diag]',
+    ].join('\n');
   }
 
-  /// proot 公共环境变量:内置 loader 路径 + seccomp 兼容 + 可写 TMP。
+  /// proot 公共环境变量:seccomp 兼容 + 可写 TMP。
+  ///
+  /// 注意:不要注入 PROOT_LOADER。static proot(v5.3.0)完全自包含,
+  /// 强行指向 Termux 的旧 loader(v5.1.107)会让其 execve 失败并以 255 退出。
   Future<Map<String, String>> _prootEnv(String tmpDir) async {
-    final loader = File(await loaderPath());
     return {
       'HOME': '/root',
       'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
       'TMPDIR': tmpDir,
       'PROOT_TMP_DIR': tmpDir,
       'PROOT_NO_SECCOMP': '1',
-      // static proot 在 guest 内执行二进制时用 loader 绕过 Android linker 限制。
-      if (loader.existsSync()) 'PROOT_LOADER': loader.path,
     };
   }
 
