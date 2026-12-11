@@ -70,6 +70,8 @@ class OpenAiCompatibleClient {
     }
 
     final parser = OpenAiStreamParser();
+    var promptTokens = 0;
+    var completionTokens = 0;
     try {
       await for (final line
           in resp.data!.stream
@@ -81,12 +83,21 @@ class OpenAiCompatibleClient {
         if (payload == kOpenAiDoneSentinel) break;
         final json = jsonDecode(payload);
         if (json is Map<String, dynamic>) {
+          // 捕获 usage(通常在最后一个 chunk)。
+          final usage = json['usage'];
+          if (usage is Map<String, dynamic>) {
+            promptTokens = int.tryParse(usage['prompt_tokens']?.toString() ?? '') ?? 0;
+            completionTokens = int.tryParse(usage['completion_tokens']?.toString() ?? '') ?? 0;
+          }
           for (final event in parser.parse(json)) {
             yield event;
           }
         }
       }
-      yield const LlmDone();
+      yield LlmDone(
+        promptTokens: promptTokens,
+        completionTokens: completionTokens,
+      );
     } catch (e) {
       yield LlmError('流式响应中断:${e.toString()}');
     }

@@ -19,6 +19,7 @@ import '../../features/chat/subagent_runs.dart';
 import 'subagents_page.dart';
 import '../../features/settings/settings_controller.dart';
 import '../../features/settings/settings_page.dart';
+import '../../features/settings/workspace_files_page.dart';
 import '../../plugins/plugin_manager.dart' show effectiveGreeting;
 
 /// 应用主页:DeepSeek 风格的智能体会话界面。
@@ -1047,6 +1048,32 @@ class _AssistantMessageState extends State<_AssistantMessage> {
                 ),
               ),
             ),
+          // 思考时长 + token 用量(仅在有数据时显示)。
+          if (m.thinkingDurationMs != null || m.totalTokens > 0) ...[
+            const SizedBox(height: 4),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (m.thinkingDurationMs != null) ...[
+                  Icon(Icons.bolt, size: 12, color: p.textTertiary),
+                  const SizedBox(width: 3),
+                  Text(
+                    '思考 ${(m.thinkingDurationMs! / 1000).toStringAsFixed(1)}s',
+                    style: TextStyle(fontSize: 10, color: p.textTertiary),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                if (m.totalTokens > 0) ...[
+                  Icon(Icons.memory, size: 12, color: p.textTertiary),
+                  const SizedBox(width: 3),
+                  Text(
+                    '${m.promptTokens}+${m.completionTokens} = ${m.totalTokens} tokens',
+                    style: TextStyle(fontSize: 10, color: p.textTertiary),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -1723,6 +1750,23 @@ class _ComposerState extends ConsumerState<_Composer> {
                 onTap: () {
                   Navigator.pop(sheetContext);
                   _pickAndAttach(images: false);
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.folder_open_outlined, color: p.brand),
+                title: const Text('浏览工作区文件'),
+                subtitle: Text(
+                  '逐层查看工作区内的全部文件并附加到对话',
+                  style: TextStyle(fontSize: 11, color: p.textTertiary),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const WorkspaceFilesPage(),
+                    ),
+                  );
                 },
               ),
               const Divider(),

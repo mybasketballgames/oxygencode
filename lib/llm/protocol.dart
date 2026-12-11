@@ -115,6 +115,9 @@ class ChatMessage {
     this.toolResults,
     this.attachments,
     this.createdAt,
+    this.thinkingDurationMs,
+    this.promptTokens = 0,
+    this.completionTokens = 0,
   });
 
   /// 消息角色。
@@ -137,12 +140,24 @@ class ChatMessage {
 
   final DateTime? createdAt;
 
+  /// 思考耗时(毫秒),仅助手消息。
+  final int? thinkingDurationMs;
+
+  /// 本轮消耗的 token 数(仅助手消息)。
+  final int promptTokens;
+  final int completionTokens;
+
+  int get totalTokens => promptTokens + completionTokens;
+
   ChatMessage copyWith({
     String? content,
     String? thinking,
     List<ToolCallRequest>? toolCalls,
     List<ToolResultPayload>? toolResults,
     List<ChatAttachment>? attachments,
+    int? thinkingDurationMs,
+    int? promptTokens,
+    int? completionTokens,
   }) => ChatMessage(
     role: role,
     content: content ?? this.content,
@@ -151,6 +166,9 @@ class ChatMessage {
     toolResults: toolResults ?? this.toolResults,
     attachments: attachments ?? this.attachments,
     createdAt: createdAt,
+    thinkingDurationMs: thinkingDurationMs ?? this.thinkingDurationMs,
+    promptTokens: promptTokens ?? this.promptTokens,
+    completionTokens: completionTokens ?? this.completionTokens,
   );
 
   // ---------- 持久化 ----------
@@ -290,8 +308,14 @@ class ToolCallArgsDelta extends LlmEvent {
 
 /// 流正常结束。
 class LlmDone extends LlmEvent {
-  const LlmDone({this.stopReason});
+  const LlmDone({this.stopReason, this.promptTokens = 0, this.completionTokens = 0});
   final String? stopReason;
+
+  /// 上游返回的 token 用量(0 表示未提供)。
+  final int promptTokens;
+  final int completionTokens;
+
+  int get totalTokens => promptTokens + completionTokens;
 }
 
 /// 流错误(已转译为面向用户的信息)。

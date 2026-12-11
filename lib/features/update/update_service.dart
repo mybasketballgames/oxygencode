@@ -288,7 +288,44 @@ class UpdateNotifier extends Notifier<UpdateState> {
     }
   }
 
-  /// 下载新版本 APK(自动选最快线路 + 断线重试 + SHA256 校验)。
+  /// 从单条线路下载到 [target];返回 true 表示成功,sha256 通过。
+  Future<bool> _downloadFrom(
+    String url,
+    File target,
+    UpdateManifest manifest,
+  ) async {
+    final resp = await _dioInst.get<ResponseBody>(
+      url,
+      options: Options(responseType: ResponseType.stream),
+      cancelToken: _cancel,
+    );
+    final total =
+        int.tryParse(resp.headers.value('content-length') ?? '') ?? 0;
+    final sink = target.openWrite();
+    var received = 0;
+    await for (final chunk in resp.data!.stream) {
+      sink.add(chunk);
+      received += chunk.length;
+      state = state.copyWith(
+        progress: total > 0 ? (received * 100 ~/ total).clamp(0, 100) : 0,
+        receivedMb: received ~/ 1048576,
+        totalMb: total ~/ 1048576,
+      );
+    }
+    await sink.close();
+
+    // SHA256 校验(不通过返回 false,由外层换线重试)。
+    if (manifest.sha256.isNotEmpty) {
+      final digest = sha256.convert(await target.readAsBytes()).toString();
+      if (digest != manifest.sha256.toLowerCase()) {
+        await target.delete();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// 下载新版本 APK(自动选最快线路 + SHA 不匹配自动换线 + 断线重试)。
   Future<void> download({int attempt = 0}) async {
     final manifest = state.manifest;
     if (manifest == null) return;
@@ -307,59 +344,46 @@ class UpdateNotifier extends Notifier<UpdateState> {
       final target = File('${dir.path}/$fileName');
       if (target.existsSync()) await target.delete();
 
-      // 并发探测最快下载线路。
-      final picked = await _pickFastest(
-        UpdateMirrors.candidates(manifest.url),
-        label: 'APK 下载',
-      );
-      if (picked == null) {
-        if (attempt < 2) {
-          await Future<void>.delayed(Duration(seconds: 1 + attempt));
-          return download(attempt: attempt + 1);
-        }
+      // 逐条线路尝试:下载 → SHA256 校验;某条线路文件损坏/缓存过期时
+      // 自动换下一条,全部失败才报错。
+      final candidates = UpdateMirrors.candidates(manifest.url);
+      var okMirror = '';
+      for (var i = 0; i < candidates.length; i++) {
+        final url = candidates[i];
         state = state.copyWith(
-            phase: UpdatePhase.error, error: '下载失败:所有镜像线路均不可达(已重试 3 次)');
-        return;
-      }
-      state = state.copyWith(
-          activeMirror: picked,
-          error: '线路已选择:${picked.startsWith("http") ? picked.split("/")[2] : picked}');
-
-      final resp = await _dioInst.get<ResponseBody>(
-        picked,
-        options: Options(responseType: ResponseType.stream),
-        cancelToken: _cancel,
-      );
-      final total =
-          int.tryParse(resp.headers.value('content-length') ?? '') ?? 0;
-      final sink = target.openWrite();
-      var received = 0;
-      await for (final chunk in resp.data!.stream) {
-        sink.add(chunk);
-        received += chunk.length;
-        state = state.copyWith(
-          progress: total > 0 ? (received * 100 ~/ total).clamp(0, 100) : 0,
-          receivedMb: received ~/ 1048576,
-          totalMb: total ~/ 1048576,
-        );
-      }
-      await sink.close();
-
-      // SHA256 校验。
-      if (manifest.sha256.isNotEmpty) {
-        final digest =
-            sha256.convert(await target.readAsBytes()).toString();
-        if (digest != manifest.sha256.toLowerCase()) {
-          await target.delete();
+            activeMirror: url,
+            error: i == 0
+                ? null
+                : '线路 ${i + 1}/${candidates.length} 校验失败,正在换线…');
+        try {
+          if (await _downloadFrom(url, target, manifest)) {
+            okMirror = url;
+            break;
+          }
+        } catch (e) {
+          if (target.existsSync()) await target.delete();
+          if (i + 1 < candidates.length) continue;
           state = state.copyWith(
             phase: UpdatePhase.error,
-            error: '文件校验失败(SHA256 不匹配),已删除下载文件。请重试或更换更新源。',
+            error: '线路 ${i + 1}/${candidates.length} 下载异常:$e',
           );
           return;
         }
       }
+      if (okMirror.isEmpty) {
+        state = state.copyWith(
+          phase: UpdatePhase.error,
+          error:
+              '文件校验失败:所有 ${candidates.length} 条线路的 APK 哈希均不匹配,'
+              '请更换更新源或稍后重试(可能是镜像缓存过期)。',
+        );
+        return;
+      }
       state = state.copyWith(
-          phase: UpdatePhase.ready, filePath: target.path);
+        phase: UpdatePhase.ready,
+        filePath: target.path,
+        clearError: true,
+      );
     } catch (e) {
       if (attempt < 2) {
         state = state.copyWith(

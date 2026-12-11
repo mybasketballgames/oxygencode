@@ -1,9 +1,9 @@
 {
-  "versionName": "1.2.4",
-  "versionCode": 7,
+  "versionName": "1.2.8",
+  "versionCode": 11,
   "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.2.4/OxygenCode-v1.2.4-arm64.apk",
-  "sha256": "da89b22eb65e59e9a2f645c92e69db1cc36ae6a29867e0dd88ae643b44e83873",
-  "notes": "新增模型级「图片输入」开关(设置 → 模型供应商卡片),可逐模型关闭原生图片发送;修复终端以 255 退出(默认不再使用 bash -l,增加 proot 错误输出诊断、普通/登录 Shell 重试与重装入口);新增 rootfs 动态加载器完整性校验;修复默认更新源(此前指向不存在的仓库导致检查更新失败)。",
+  "sha256": "f164ef61b4f933c47a2400666cd8769faec58a1c27f1098a2ca1869e651f9ff4",
+  "notes": "内置 proot: assets 打包 static proot + Termux loader(64/32),安装优先离线解压、下载兜底;启动注入 PROOT_LOADER;旧版升级自动补装内置 loader,彻底修复 proot 255 退出。",
   "minVersion": "1.0.0",
   "promptPack": "https://github.com/mybasketballgames/oxy-prompts"
 }

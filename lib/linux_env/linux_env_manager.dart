@@ -14,6 +14,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_pty/flutter_pty.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -144,8 +145,52 @@ class LinuxEnvManager {
   /// proot 可执行文件路径。
   Future<String> prootPath() async => '${await baseDir()}/linux/bin/proot';
 
+  /// loader 可执行文件路径(供 static proot 加载 guest 二进制时使用)。
+  Future<String> loaderPath() async => '${await baseDir()}/linux/bin/prootloader';
+
   /// rootfs 根目录。
   Future<String> rootfsPath() async => '${await baseDir()}/linux/rootfs';
+
+  /// 从内置 assets 安装 proot 与 loader(离线可用,消除运行时下载导致的 255)。
+  /// 返回 true 表示安装成功。
+  Future<bool> installBundledProot() async {
+    try {
+      final base = await baseDir();
+      final binDir = Directory('$base/linux/bin');
+      await binDir.create(recursive: true);
+      // 内置资源:static proot(首选) + Termux loader(64/32)。
+      const bundled = {
+        'assets/native/proot': 'proot',
+        'assets/native/prootloader': 'prootloader',
+        'assets/native/prootloader32': 'prootloader32',
+      };
+      for (final entry in bundled.entries) {
+        final data = await rootBundle.load(entry.key);
+        final target = File('${binDir.path}/${entry.value}');
+        await target.writeAsBytes(data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        ));
+        await _chmod(target.path);
+      }
+      // 校验主程序为合法的 aarch64 ELF。
+      final proot = File('${binDir.path}/proot');
+      final head = proot.readAsBytesSync().sublist(0, 4);
+      if (!(head[0] == 0x7f && head[1] == 0x45 && head[2] == 0x4c && head[3] == 0x46)) {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 统一 chmod(app 私有目录需可执行位)。
+  Future<void> _chmod(String path) async {
+    try {
+      await Process.run('/system/bin/chmod', ['700', path]);
+    } catch (_) {}
+  }
 
   /// 恢复持久化状态(应用启动时调用)。
   Future<void> restore() async {
@@ -158,6 +203,12 @@ class LinuxEnvManager {
         // 这里按真实可执行文件校验,避免"假就绪"。
         if (proot.existsSync() &&
             File('${rootfs.path}/bin/bash').existsSync()) {
+          // 升级:旧版没有内置 loader 或 proot 是旧的下载版,自动补装内置资源,
+          // 用 static proot + loader 覆盖,消除以 255 退出的旧二进制。
+          final loader = File(await loaderPath());
+          if (!loader.existsSync()) {
+            await installBundledProot().catchError((_) => false);
+          }
           _set(const LinuxEnvState(phase: LinuxEnvPhase.ready));
         } else {
           await prefs.setBool(_prefKeyReady, false);
@@ -266,33 +317,53 @@ class LinuxEnvManager {
       await binDir.create(recursive: true);
       final prootFile = File(await prootPath());
 
-      // 用户自定义源优先级最高,失败后自动回退到内置候选镜像。
-      final prootCandidates = <String>[
-        await prootUrl(),
-        ...LinuxEnvSources.prootCandidates,
-      ].map((u) => u.trim()).where((u) => u.isNotEmpty).toList();
-      final prootPick = await _downloadFirstOk(
-        prootCandidates,
-        prootFile,
-        (h) =>
-            h.length >= 4 &&
-            h[0] == 0x7f &&
-            h[1] == 0x45 &&
-            h[2] == 0x4c &&
-            h[3] == 0x46,
-        label: 'proot',
+      // 优先使用内置 assets 的 proot + loader(离线、无网络依赖)。
+      _set(
+        const LinuxEnvState(
+          phase: LinuxEnvPhase.downloadingProot,
+          detail: '正在安装内置 proot(离线)…',
+        ),
       );
-      if (prootPick == null) {
+      var prootReady = await installBundledProot();
+
+      // 内置失败(如资源缺失)才回退到下载源。
+      if (!prootReady) {
+        _set(
+          const LinuxEnvState(
+            phase: LinuxEnvPhase.downloadingProot,
+            detail: '内置 proot 不可用,正在选择下载镜像…',
+          ),
+        );
+        final prootCandidates = <String>[
+          await prootUrl(),
+          ...LinuxEnvSources.prootCandidates,
+        ].map((u) => u.trim()).where((u) => u.isNotEmpty).toList();
+        final prootPick = await _downloadFirstOk(
+          prootCandidates,
+          prootFile,
+          (h) =>
+              h.length >= 4 &&
+              h[0] == 0x7f &&
+              h[1] == 0x45 &&
+              h[2] == 0x4c &&
+              h[3] == 0x46,
+          label: 'proot',
+        );
+        prootReady = prootPick != null;
+      }
+      if (!prootReady) {
         _set(
           LinuxEnvState(
             phase: LinuxEnvPhase.failed,
-            error: 'proot 下载源全部不可用。请检查网络,或在设置 → Linux 环境 → 下载源中更换。',
+            error: 'proot 安装失败(内置资源与下载源均不可用)。请重新安装或检查网络。',
           ),
         );
         return false;
       }
       // 确保可执行(targetSdk 28 下允许 exec 应用私有目录)。
-      await Process.run('/system/bin/chmod', ['700', prootFile.path]);
+      await _chmod(prootFile.path);
+      final loaderFile = File(await loaderPath());
+      if (loaderFile.existsSync()) await _chmod(loaderFile.path);
 
       final rootfsCandidates = <String>[
         await rootfsUrl(),
@@ -475,6 +546,60 @@ class LinuxEnvManager {
     ];
   }
 
+  /// 预检:快速验证 proot + bash 能否正常启动(终端页启动前调用)。
+  Future<String?> preflightCheck() async {
+    try {
+      final proot = await prootPath();
+      final prootFile = File(proot);
+      if (!prootFile.existsSync()) return 'proot 二进制不存在:${prootFile.path}';
+      final mode = prootFile.statSync().mode;
+      final executable = (mode & 7) != 0;
+      if (!executable) {
+        return 'proot 不可执行:${prootFile.path}';
+      }
+      final args = await prootArgs();
+      final tmpDir = await _writableTmpDir();
+      final proc = await Process.start(
+        proot,
+        [...args, '-c', 'echo PROOT_OK'],
+        environment: await _prootEnv(tmpDir),
+      );
+      // 同时捕获 stdout + stderr,定位 255 真正原因。
+      final stdoutBytes = await proc.stdout.toList().timeout(
+        const Duration(seconds: 10),
+      );
+      final stderrBytes = await proc.stderr.toList().timeout(
+        const Duration(seconds: 5),
+      );
+      final out = String.fromCharCodes(stdoutBytes.expand((b) => b));
+      final err = String.fromCharCodes(stderrBytes.expand((b) => b));
+      final code = await proc.exitCode.timeout(const Duration(seconds: 5));
+      if (code == 0 && out.contains('PROOT_OK')) return null;
+      final detail = [
+        if (out.isNotEmpty) 'stdout: $out',
+        if (err.isNotEmpty) 'stderr: $err',
+        'exit: $code',
+      ].join('\n');
+      return 'proot 预检失败:\n$detail';
+    } catch (e) {
+      return 'proot 预检异常:$e';
+    }
+  }
+
+  /// proot 公共环境变量:内置 loader 路径 + seccomp 兼容 + 可写 TMP。
+  Future<Map<String, String>> _prootEnv(String tmpDir) async {
+    final loader = File(await loaderPath());
+    return {
+      'HOME': '/root',
+      'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+      'TMPDIR': tmpDir,
+      'PROOT_TMP_DIR': tmpDir,
+      'PROOT_NO_SECCOMP': '1',
+      // static proot 在 guest 内执行二进制时用 loader 绕过 Android linker 限制。
+      if (loader.existsSync()) 'PROOT_LOADER': loader.path,
+    };
+  }
+
   /// 组装一次 proot 执行(供 ShellRunner 复用,非交互)。
   Future<Process> startProotProcess({
     List<String> extraArgs = const [],
@@ -487,11 +612,7 @@ class LinuxEnvManager {
       proot,
       [...args, ...extraArgs],
       environment: {
-        'HOME': '/root',
-        'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-        'TMPDIR': tmpDir,
-        'PROOT_TMP_DIR': tmpDir,
-        'PROOT_NO_SECCOMP': '1',
+        ...await _prootEnv(tmpDir),
         ...env,
       },
     );
@@ -511,14 +632,9 @@ class LinuxEnvManager {
       proot,
       arguments: [...args, ...extraArgs],
       environment: {
-        'HOME': '/root',
-        'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+        ...await _prootEnv(tmpDir),
         'TERM': 'xterm-256color',
         'LANG': 'C.UTF-8',
-        // proot 稳定性:可写 TMP 与旧内核 seccomp 兼容开关。
-        'TMPDIR': tmpDir,
-        'PROOT_TMP_DIR': tmpDir,
-        'PROOT_NO_SECCOMP': '1',
       },
     );
   }

@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.2.4+7
+version: 1.2.8+11
 
 environment:
   sdk: ^3.12.2
@@ -79,6 +79,11 @@ flutter:
   # To add assets to your application, add an assets section, like this:
   assets:
     - assets/icons/
+    # 内置 proot 二进制(aarch64):static proot 首选,Termux loader 兜底,
+    # 消除运行时下载导致的 255/网络失败。
+    - assets/native/proot
+    - assets/native/prootloader
+    - assets/native/prootloader32
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

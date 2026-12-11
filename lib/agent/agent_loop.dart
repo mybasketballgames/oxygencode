@@ -7,6 +7,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import '../llm/protocol.dart';
 import 'hooks.dart';
@@ -147,8 +148,11 @@ class AgentLoop {
         enableImageInput: enableImageInput,
       );
 
-      final assistant = ChatMessage(role: ChatRole.assistant);
+      var assistant = ChatMessage(role: ChatRole.assistant);
       final callsByIndex = <int, _CallAccum>{};
+      DateTime? thinkingStart;
+      var pTok = 0;
+      var cTok = 0;
 
       Stream<LlmEvent> events;
       try {
@@ -166,6 +170,7 @@ class AgentLoop {
               assistant.content += text;
               yield AgentTextDelta(text);
             case ThinkingDelta(:final text):
+              if (thinkingStart == null) thinkingStart = DateTime.now();
               assistant.thinking = (assistant.thinking ?? '') + text;
               yield AgentThinkingDelta(text);
             case ToolCallStart(:final index, :final id, :final name):
@@ -179,13 +184,28 @@ class AgentLoop {
               final acc = callsByIndex[index];
               if (acc != null) acc.args.write(argsDelta);
             case LlmDone():
-              break;
+              pTok = event.promptTokens;
+              cTok = event.completionTokens;
             case LlmError(:final message):
               errorMessage = message;
           }
         }
       } catch (e) {
         errorMessage = '流式连接中断:$e';
+      }
+
+      // 记录思考时长与 token 用量到助手消息。
+      if (thinkingStart != null) {
+        assistant = assistant.copyWith(
+          thinkingDurationMs: DateTime.now().difference(thinkingStart).inMilliseconds,
+          promptTokens: pTok,
+          completionTokens: cTok,
+        );
+      } else {
+        assistant = assistant.copyWith(
+          promptTokens: pTok,
+          completionTokens: cTok,
+        );
       }
 
       if (errorMessage != null) {
@@ -385,6 +405,41 @@ class AgentLoop {
       }
 
       messages.add(ChatMessage(role: ChatRole.tool, toolResults: results));
+
+      // ViewImage 工具成功时,把 base64 图片转为多模态消息注入,
+      // 让模型真正"看到"图片内容而非仅看到 base64 文本。
+      for (final r in results) {
+        if (r.isError || !r.content.contains('BASE64_BEGIN')) continue;
+        final b64 = r.content
+            .split('BASE64_BEGIN')
+            .last
+            .split('BASE64_END')
+            .first
+            .trim();
+        if (b64.isEmpty) continue;
+        try {
+          final bytes = base64Decode(b64);
+          // 从工具结果文本推断 MIME,再据此构造带正确扩展名的虚拟路径,
+          // 否则 encodeAttachment 从空 path 推出空扩展名 → MIME 退化 → 图片被过滤。
+          final mime = r.content.contains('image/png')
+              ? 'image/png'
+              : 'image/jpeg';
+          final ext = mime == 'image/png' ? 'png' : 'jpg';
+          messages.add(ChatMessage(
+            role: ChatRole.user,
+            content: '[图片内容已加载,请查看下方图片]',
+            attachments: [
+              ChatAttachment(
+                path: 'preview.$ext',
+                mime: mime,
+                isImage: true,
+                bytes: bytes,
+              ),
+            ],
+          ));
+        } catch (_) {}
+      }
+
       // 本轮(一次思考 + 本轮所有工具调用)结束 → 新开展示块,避免无限堆叠。
       if (results.isNotEmpty) {
         yield AgentBlockBreak(turn: turn, toolCount: results.length);

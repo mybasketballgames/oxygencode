@@ -44,6 +44,15 @@ class _TerminalPageState extends State<TerminalPage> {
         });
         return;
       }
+      // 预检:验证 proot + bash 能否正常启动,给出明确错误而非 255。
+      final preflight = await manager.preflightCheck();
+      if (preflight != null) {
+        if (!mounted || generation != _generation) return;
+        setState(() {
+          _error = '终端预检失败:$preflight\n请到「设置 → Linux 环境」重新安装。';
+        });
+        return;
+      }
       final terminal = Terminal(maxLines: 10000);
       final pty = await manager.startProotPty(loginShell: _loginShell);
       if (generation != _generation) {
@@ -72,7 +81,7 @@ class _TerminalPageState extends State<TerminalPage> {
           setState(() {
             _error =
                 '会话已退出(退出码 $code)。\n'
-                '${tail.isEmpty ? 'proot 未输出错误信息。' : tail.substring(tail.length > 1200 ? tail.length - 1200 : 0)}';
+                '${tail.isEmpty ? 'proot 未输出错误信息,可能是 rootfs 损坏或内核不兼容。' : tail.substring(tail.length > 1200 ? tail.length - 1200 : 0)}';
           });
         }),
       );

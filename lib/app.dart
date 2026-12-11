@@ -43,27 +43,37 @@ class OxygencodeApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(themeModeProvider);
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      // 让系统状态栏显示出来并与主题同色,不再是一整条黑边。
-      value: SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness:
-            mode == ThemeMode.dark ? Brightness.light : Brightness.dark,
-        statusBarBrightness:
-            mode == ThemeMode.dark ? Brightness.dark : Brightness.light,
-        systemNavigationBarColor:
-            mode == ThemeMode.dark ? const Color(0xFF0F1117) : Colors.white,
-        systemNavigationBarIconBrightness:
-            mode == ThemeMode.dark ? Brightness.light : Brightness.dark,
-      ),
-      child: MaterialApp(
+    return MaterialApp(
       title: 'oxygencode',
       debugShowCheckedModeBanner: false,
       themeMode: mode,
       theme: buildOxyTheme(Brightness.light),
       darkTheme: buildOxyTheme(Brightness.dark),
+      // 状态栏样式必须放在 builder 内:跟随系统时要读平台真实亮度,
+      // 外层拿不到 MediaQuery,深色系统下图标亮度会算反,造成"黑边"。
+      // builder 随平台亮度变化自动重建,状态栏图标始终可见。
+      builder: (context, child) {
+        final isDark = switch (mode) {
+          ThemeMode.dark => true,
+          ThemeMode.light => false,
+          ThemeMode.system =>
+            MediaQuery.platformBrightnessOf(context) == Brightness.dark,
+        };
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness:
+                isDark ? Brightness.light : Brightness.dark,
+            statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+            systemNavigationBarColor:
+                isDark ? const Color(0xFF0F1117) : Colors.white,
+            systemNavigationBarIconBrightness:
+                isDark ? Brightness.light : Brightness.dark,
+          ),
+          child: child!,
+        );
+      },
       home: const SplashPage(),
-      ),
     );
   }
 }
