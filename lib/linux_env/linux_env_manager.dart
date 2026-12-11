@@ -14,7 +14,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 import 'package:flutter_pty/flutter_pty.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -142,23 +142,63 @@ class LinuxEnvManager {
     return dir;
   }
 
-  /// proot 可执行文件路径。
-  Future<String> prootPath() async => '${await baseDir()}/linux/bin/proot';
+  static const MethodChannel _nativeChannel = MethodChannel('com.oxygencode/native');
+  String? _nativeLibDir;
+  bool _nativeLibDirChecked = false;
 
-  /// loader 可执行文件路径(供 static proot 加载 guest 二进制时使用)。
-  Future<String> loaderPath() async => '${await baseDir()}/linux/bin/prootloader';
+  /// Android 系统解压 jniLibs 的目录(如 /data/app/.../lib/arm64)。
+  /// 此目录的 .so 由系统安装时设为可执行(0755),规避 app 私有目录 noexec。
+  Future<String?> _getNativeLibDir() async {
+    if (_nativeLibDirChecked) return _nativeLibDir;
+    _nativeLibDirChecked = true;
+    try {
+      final v = await _nativeChannel.invokeMethod<String>('getNativeLibraryDir');
+      if (v != null && v.isNotEmpty && Directory(v).existsSync()) {
+        _nativeLibDir = v;
+      }
+    } catch (_) {}
+    return _nativeLibDir;
+  }
+
+  /// proot 可执行文件路径:优先 JNI 库目录(系统保证可执行),否则 app 私有目录。
+  Future<String> prootPath() async {
+    final native = await _getNativeLibDir();
+    if (native != null) {
+      final f = File('$native/libproot.so');
+      if (f.existsSync()) return f.path;
+    }
+    return '${await baseDir()}/linux/bin/proot';
+  }
+
+  /// loader 可执行文件路径:优先 JNI 库目录,否则 app 私有目录。
+  Future<String> loaderPath() async {
+    final native = await _getNativeLibDir();
+    if (native != null) {
+      final f = File('$native/libprootloader.so');
+      if (f.existsSync()) return f.path;
+    }
+    return '${await baseDir()}/linux/bin/prootloader';
+  }
+
+  /// 返回 proot 是否来自 JNI 库目录(无需 chmod)。
+  Future<bool> _prootIsNative() async {
+    final p = await prootPath();
+    return p.endsWith('libproot.so');
+  }
 
   /// rootfs 根目录。
   Future<String> rootfsPath() async => '${await baseDir()}/linux/rootfs';
 
-  /// 从内置 assets 安装 proot 与 loader(离线可用,消除运行时下载导致的 255)。
+  /// 从内置 assets 安装 proot 与 loader(离线兜底)。
+  /// 主路径已改为 jniLibs 的 libproot.so;仅当 JNI 目录不可用时才解压到私有目录。
   /// 返回 true 表示安装成功。
   Future<bool> installBundledProot() async {
+    // JNI 库由系统安装时解压,天然可执行,无需也无法 chmod。
+    if (await _prootIsNative()) return true;
     try {
       final base = await baseDir();
       final binDir = Directory('$base/linux/bin');
       await binDir.create(recursive: true);
-      // 内置资源:static proot(首选) + Termux loader(64/32)。
       const bundled = {
         'assets/native/proot': 'proot',
         'assets/native/prootloader': 'prootloader',
@@ -173,7 +213,6 @@ class LinuxEnvManager {
         ));
         await _chmod(target.path);
       }
-      // 校验主程序为合法的 aarch64 ELF。
       final proot = File('${binDir.path}/proot');
       final head = proot.readAsBytesSync().sublist(0, 4);
       if (!(head[0] == 0x7f && head[1] == 0x45 && head[2] == 0x4c && head[3] == 0x46)) {
@@ -360,10 +399,12 @@ class LinuxEnvManager {
         );
         return false;
       }
-      // 确保可执行(targetSdk 28 下允许 exec 应用私有目录)。
-      await _chmod(prootFile.path);
-      final loaderFile = File(await loaderPath());
-      if (loaderFile.existsSync()) await _chmod(loaderFile.path);
+      // JNI 库目录由系统设可执行位,无需 chmod;仅私有目录兜底副本需要。
+      if (!await _prootIsNative()) {
+        await _chmod(prootFile.path);
+        final loaderFile = File(await loaderPath());
+        if (loaderFile.existsSync()) await _chmod(loaderFile.path);
+      }
 
       final rootfsCandidates = <String>[
         await rootfsUrl(),
@@ -552,10 +593,17 @@ class LinuxEnvManager {
       final proot = await prootPath();
       final prootFile = File(proot);
       if (!prootFile.existsSync()) return 'proot 二进制不存在:${prootFile.path}';
-      final mode = prootFile.statSync().mode;
-      final executable = (mode & 7) != 0;
-      if (!executable) {
-        return 'proot 不可执行:${prootFile.path}';
+      // JNI 库目录的 .so 由系统设为可执行(0755),无需也无需检查权限位;
+      // 仅 app 私有目录的兜底副本需要确认可执行位。
+      if (!await _prootIsNative()) {
+        final mode = prootFile.statSync().mode;
+        if ((mode & 7) == 0) {
+          await _chmod(proot); // 尝试修复一次
+          final retryMode = File(proot).statSync().mode;
+          if ((retryMode & 7) == 0) {
+            return 'proot 不可执行(已尝试修复):${prootFile.path}';
+          }
+        }
       }
       final args = await prootArgs();
       final tmpDir = await _writableTmpDir();
