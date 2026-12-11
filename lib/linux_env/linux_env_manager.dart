@@ -649,6 +649,62 @@ class LinuxEnvManager {
     ].join('\n');
   }
 
+  /// 带详细日志的探测:用 --verbose=9 重跑,捕获 proot 内部失败点。
+  Future<String> verboseProotTest() async {
+    try {
+      final proot = await prootPath();
+      final args = await prootArgs();
+      final tmpDir = await _writableTmpDir();
+      final proc = await Process.start(
+        proot,
+        ['-v', '9', ...args, '/bin/bash', '-c', 'echo VERBOSE_OK'],
+        environment: await _prootEnv(tmpDir),
+      );
+      final out = String.fromCharCodes(
+        (await proc.stdout.timeout(const Duration(seconds: 10)).toList())
+            .expand((b) => b),
+      );
+      final err = String.fromCharCodes(
+        (await proc.stderr.timeout(const Duration(seconds: 5)).toList())
+            .expand((b) => b),
+      );
+      final code = await proc.exitCode.timeout(const Duration(seconds: 5));
+      // 只保留最后若干行,避免日志过长淹没在 UI 里。
+      final lines = ['$out$err'].expand((s) => s.split('\n')).toList();
+      final tail = lines.sublist(lines.length > 25 ? lines.length - 25 : 0).join('\n');
+      return 'verbose执行(exit $code)尾部:\n$tail';
+    } catch (e) {
+      return 'verbose执行异常:$e';
+    }
+  }
+
+  /// 最小参数探测:仅 rootfs + bash(去掉所有 -b 绑定和 -0),
+  /// 用于判断是否是某个 bind 挂载导致的 255。
+  Future<String> minimalProotTest() async {
+    try {
+      final proot = await prootPath();
+      final rootfs = await rootfsPath();
+      final tmpDir = await _writableTmpDir();
+      final proc = await Process.start(
+        proot,
+        ['-r', rootfs, '-w', '/', '/bin/bash', '-c', 'echo MIN_OK'],
+        environment: await _prootEnv(tmpDir),
+      );
+      final out = String.fromCharCodes(
+        (await proc.stdout.timeout(const Duration(seconds: 10)).toList())
+            .expand((b) => b),
+      );
+      final err = String.fromCharCodes(
+        (await proc.stderr.timeout(const Duration(seconds: 5)).toList())
+            .expand((b) => b),
+      );
+      final code = await proc.exitCode.timeout(const Duration(seconds: 5));
+      return '最小参数(exit $code):${out.trim()}${err.isNotEmpty ? ' | err: ${err.trim()}' : ''}';
+    } catch (e) {
+      return '最小参数异常:$e';
+    }
+  }
+
   /// 裸执行测试:直接运行 `proot --version`,不加载 rootfs、不注入 loader。
   /// 用于区分"二进制本身不可执行"与"rootfs/映射参数有问题"。
   Future<String> bareProotTest() async {
@@ -690,6 +746,9 @@ class LinuxEnvManager {
 
     // 裸执行测试:区分二进制问题与 rootfs 问题。
     final bare = await bareProotTest();
+    // 最小参数 + verbose:定位是哪个 bind 挂载或 ptrace 环节导致的 255。
+    final minimal = await minimalProotTest();
+    final verbose = await verboseProotTest();
 
     // 自愈:强制从 assets 重装到私有目录并 chmod,再试一次。
     _set(_state.copyWith(detail: 'proot 预检失败,正在自动修复…'));
@@ -716,6 +775,8 @@ class LinuxEnvManager {
     return [
       '首次失败:$firstFailure',
       bare,
+      minimal,
+      verbose,
       repairResult,
       '[$diag]',
     ].join('\n');
