@@ -44,6 +44,11 @@ android {
             // 让系统把 jniLibs 的 .so 解压到 nativeLibraryDir 并设可执行位,
             // proot 需要直接 exec 该目录的 libproot.so(app 私有目录可能 noexec)。
             useLegacyPackaging = true
+            // libproot.so 的 DT_NEEDED 已 patch 为 libtalloc.so,strip 会破坏 .dynstr。
+            keepDebugSymbols += listOf(
+                "**/libproot.so", "**/libproot-loader.so",
+                "**/libtalloc.so", "**/libandroid-shmem.so",
+            )
         }
     }
 }

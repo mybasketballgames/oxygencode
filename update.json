@@ -1,9 +1,9 @@
 {
-  "versionName": "1.3.3",
-  "versionCode": 16,
-  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.3.3/OxygenCode-v1.3.3-arm64.apk",
-  "sha256": "0acbe5a012cce7b280f098fcade335f0f1906e1a0cfc70867495e42b83aa4628",
-  "notes": "修复 proot 255:诊断确认 guest bash 被 SIGSYS(31) 终止(seccomp 拦截),新增 PROOT_FORCE_KOMPAT=1 强制纯 ptrace 兼容模式,不安装 seccomp filter。",
+  "versionName": "1.4.0",
+  "versionCode": 18,
+  "url": "https://github.com/mybasketballgames/oxygencode/releases/download/v1.4.0/OxygenCode-v1.4.0-arm64.apk",
+  "sha256": "f3f5c24cefd1b4585315cea78baa02456b932ff9633571626243c99971f36548",
+  "notes": "仿照 dsh-Go 采用完整 Termux proot 套件:libproot.so+libproot-loader.so(同版本5.1.107)+libtalloc.so+libandroid-shmem.so,LD_LIBRARY_PATH 指向 nativeLibraryDir,DT_NEEDED 已 patch;修复升级后误显示未安装。",
   "minVersion": "1.0.0",
   "promptPack": "https://github.com/mybasketballgames/oxy-prompts"
 }

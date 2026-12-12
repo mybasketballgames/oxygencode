@@ -50,3 +50,7 @@ Cargo.lock
 
 # 独立提示词仓库(自行 git 管理)
 oxy-prompts/
+
+# Android gradle 构建缓存与发布 APK
+/android/build/
+/*.apk

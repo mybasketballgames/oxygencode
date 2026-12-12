@@ -144,7 +144,6 @@ class LinuxEnvManager {
 
   static const MethodChannel _nativeChannel = MethodChannel('com.oxygencode/native');
   String? _nativeLibDir;
-  bool _nativeLibDirChecked = false;
 
   /// 自愈时强制使用私有目录副本(绕开无执行位的 JNI 目录)。
   bool _forcePrivateProot = false;
@@ -154,8 +153,8 @@ class LinuxEnvManager {
   /// 只有确认 libproot.so 真实存在才认定可用(否则 extractNativeLibs=false 时
   /// 目录存在但文件缺失,会导致错误地回退)。
   Future<String?> _getNativeLibDir() async {
-    if (_nativeLibDirChecked) return _nativeLibDir;
-    _nativeLibDirChecked = true;
+    if (_nativeLibDir != null) return _nativeLibDir;
+    // 只有确认成功才缓存;失败时允许下次重试(启动早期 MethodChannel 可能未就绪)。
     try {
       final v = await _nativeChannel.invokeMethod<String>('getNativeLibraryDir');
       if (v != null && v.isNotEmpty &&
@@ -194,7 +193,7 @@ class LinuxEnvManager {
     if (!_forcePrivateProot) {
       final native = await _getNativeLibDir();
       if (native != null) {
-        final f = File('$native/libprootloader.so');
+        final f = File('$native/libproot-loader.so');
         if (f.existsSync()) return f.path;
       }
     }
@@ -258,20 +257,20 @@ class LinuxEnvManager {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (prefs.getBool(_prefKeyReady) ?? false) {
-        final proot = File(await prootPath());
         final rootfs = Directory(await rootfsPath());
-        // 旧版解压不还原符号链接,会把 /bin 写成空文件导致 /bin/bash 缺失。
-        // 这里按真实可执行文件校验,避免"假就绪"。
-        if (proot.existsSync() &&
-            File('${rootfs.path}/bin/bash').existsSync()) {
-          // 升级:旧版没有内置 loader 或 proot 是旧的下载版,自动补装内置资源,
-          // 用 static proot + loader 覆盖,消除以 255 退出的旧二进制。
-          final loader = File(await loaderPath());
-          if (!loader.existsSync()) {
+        // 修复"升级后显示未安装":proot 现在由 JNI 库(APK 内)或 assets 内置提供,
+        // 不再依赖私有目录里可能不存在的旧 proot 文件。只要 rootfs 已装过,
+        // 就视为已安装;proot 缺失时主动从 assets 补装。
+        if (File('${rootfs.path}/bin/bash').existsSync()) {
+          final proot = File(await prootPath());
+          if (!proot.existsSync()) {
+            // 私有目录副本缺失:尝试从内置资源补装,失败也不应直接判"未安装"
+            //(JNI 库在终端启动时会重新探测,APK 内一定存在)。
             await installBundledProot().catchError((_) => false);
           }
           _set(const LinuxEnvState(phase: LinuxEnvPhase.ready));
         } else {
+          // rootfs 确实不完整才判定未安装,需重新安装。
           await prefs.setBool(_prefKeyReady, false);
           _set(const LinuxEnvState(phase: LinuxEnvPhase.notInstalled));
         }
@@ -590,7 +589,15 @@ class LinuxEnvManager {
         'Ubuntu rootfs 不完整(缺少 aarch64 动态加载器)。请到 设置 → Linux 环境 重新安装。',
       );
     }
+    // 参数参考 dsh-Go(经过大量设备验证):
+    // --kill-on-exit: tracer 退出时杀掉 tracee,避免残留;
+    // --link2symlink / -L: Android 不支持某些 symlink 操作时的兼容;
+    // --sysvipc: 让 guest 的 System V IPC 正常工作。
     return [
+      '--kill-on-exit',
+      '--link2symlink',
+      '--sysvipc',
+      '-L',
       '-0',
       '-r',
       rootfs,
@@ -784,20 +791,27 @@ class LinuxEnvManager {
 
   /// proot 公共环境变量:seccomp 兼容 + 可写 TMP。
   ///
-  /// 注意:不要注入 PROOT_LOADER。static proot(v5.3.0)完全自包含,
-  /// 强行指向 Termux 的旧 loader(v5.1.107)会让其 execve 失败并以 255 退出。
+  /// 仿照 dsh-Go 的完整 Termux proot 套件配置:
+  /// - libproot.so / libproot-loader.so 同版本(5.1.107),配套使用
+  /// - libtalloc.so / libandroid-shmem.so 通过 LD_LIBRARY_PATH 供动态链接
+  /// - PROOT_NO_SECCOMP=1 规避 Android 内核 seccomp 与 proot 冲突(SIGSYS 31)
   Future<Map<String, String>> _prootEnv(String tmpDir) async {
-    return {
+    final native = await _getNativeLibDir();
+    final env = <String, String>{
       'HOME': '/root',
       'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
       'TMPDIR': tmpDir,
       'PROOT_TMP_DIR': tmpDir,
-      // 诊断确认:guest bash 以 SIGSYS(31) 终止 = seccomp filter 拦截系统调用。
-      // PROOT_NO_SECCOMP 单独不够,必须再启用 KOMPAT 强制纯 ptrace 慢速兼容模式,
-      // 完全不安装 seccomp filter,规避 Android 内核 seccomp 与 proot 的冲突。
       'PROOT_NO_SECCOMP': '1',
-      'PROOT_FORCE_KOMPAT': '1',
     };
+    if (native != null) {
+      // 与 proot 同套的 loader(不再是版本不匹配的混搭)。
+      final loader = File('$native/libproot-loader.so');
+      if (loader.existsSync()) env['PROOT_LOADER'] = loader.path;
+      // 让动态链接器找到 libtalloc.so / libandroid-shmem.so。
+      env['LD_LIBRARY_PATH'] = native;
+    }
+    return env;
   }
 
   /// 组装一次 proot 执行(供 ShellRunner 复用,非交互)。

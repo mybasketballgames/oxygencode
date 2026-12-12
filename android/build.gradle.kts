@@ -1,5 +1,9 @@
 allprojects {
     repositories {
+        // 国内镜像优先,解决 Gradle 依赖下载超时/证书问题。
+        maven { url = uri("https://maven.aliyun.com/repository/google") }
+        maven { url = uri("https://maven.aliyun.com/repository/central") }
+        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
         google()
         mavenCentral()
     }
